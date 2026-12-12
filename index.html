@@ -32,7 +32,7 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">S</span><strong>SUCCESS <em>OFFICAL</em></strong></div>
         <div class="topbar-title" id="topbarTitle">Home</div>
-        <div class="topbar-right"><span class="status-pill"><i></i> LEARNING HUB</span><div class="avatar">S</div></div>
+        <div class="topbar-right"><span class="status-pill" id="connectionStatus"><i></i> CONNECTING</span><div class="avatar">S</div></div>
       </header>
 
       <section class="page active" id="page-home">
@@ -71,8 +71,10 @@
           <div class="search-box"><span>⌕</span><input id="subjectSearch" type="search" placeholder="Search subjects..." aria-label="Search subjects"></div>
           <span class="count-label">05 SUBJECTS</span>
         </div>
-        <div class="subject-grid batches-grid" id="allSubjects"></div>
-        <div class="empty-note">New batches and classes will appear here as they are added.</div>
+        <div id="libraryView">
+          <div class="subject-grid batches-grid" id="allSubjects"></div>
+          <div class="empty-note" id="libraryNote">Loading your study library...</div>
+        </div>
       </section>
 
       <section class="page" id="page-learning">
@@ -101,6 +103,7 @@
       </nav>
     </main>
   </div>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
   <script src="script.js"></script>
 </body>
 </html>
