@@ -178,3 +178,62 @@ html[data-theme="light"] .chapter-row,body[data-theme="light"] .chapter-row{colo
 html[data-theme="light"] .theme-toggle,body[data-theme="light"] .theme-toggle{background:#fff;color:#182235}
 @media(max-width:650px){.batch-card{gap:10px;padding:14px;min-height:96px}.batch-card-icon{width:42px;height:42px;flex-basis:42px}.batch-card-info h3{font-size:15px}.batch-card-info p{font-size:11px}.enroll-btn,.batch-open-btn,.primary-action,.secondary-action{padding:9px 11px;font-size:12px}.material-card{gap:10px;padding:11px;flex-wrap:wrap}.lecture-thumb{width:62px;height:52px;flex-basis:62px}.lecture-info h3{font-size:13px}.lecture-actions{width:100%;justify-content:flex-start;padding-left:72px}.theme-toggle{padding:8px 10px;font-size:12px}.pdf-viewer-large{height:68vh}}
 
+/* SUCCESS OFFICAL UI upgrade — append this to the END of style.css */
+.theme-toggle{margin-left:auto;border:1px solid var(--border,#263247);background:var(--card,#111827);color:var(--text,#f4f7fb);border-radius:999px;padding:9px 14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.batch-list{display:grid;gap:14px;margin-top:18px}
+.batch-card{display:flex;align-items:center;gap:16px;min-height:112px;padding:18px 20px;border:1px solid var(--border,#263247);border-radius:18px;background:var(--card,#111827);box-shadow:0 8px 24px #00000018}
+.batch-card-icon{width:54px;height:54px;flex:0 0 54px;border-radius:15px;display:grid;place-items:center;background:#147dff20;color:#3c9bff;font-size:25px}
+.batch-card-info{min-width:0;flex:1}.batch-card-info h3{margin:0 0 6px;font-size:18px}.batch-card-info p{margin:0;color:var(--muted,#9aa8bc);font-size:13px}
+.enroll-btn,.batch-open-btn,.primary-action,.secondary-action{border:0;border-radius:11px;padding:11px 16px;font-weight:750;cursor:pointer;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;white-space:nowrap}
+.enroll-btn,.primary-action{background:#1677f8;color:#fff}.enroll-btn.is-enrolled{background:#123e32;color:#78e0b4}
+.batch-open-btn,.secondary-action{background:#202c3d;color:#eaf2ff}
+.chapter-list{display:grid;margin-top:18px;border-top:1px solid var(--border,#263247)}
+.chapter-row{width:100%;display:flex;align-items:center;gap:15px;text-align:left;padding:17px 12px;border:0;border-bottom:1px solid var(--border,#263247);background:transparent;color:var(--text,#f4f7fb);font-size:15px;cursor:pointer}
+.chapter-number{font-size:12px;color:#3c9bff;font-weight:800;letter-spacing:1px}.chapter-arrow{margin-left:auto;color:#3c9bff;font-size:20px}
+.material-tabs{display:flex;gap:9px;margin:18px 0}.material-tabs button{border:1px solid var(--border,#263247);background:var(--card,#111827);color:var(--text,#f4f7fb);padding:10px 20px;border-radius:10px;font-weight:750;cursor:pointer}.material-tabs button.active{background:#1677f8;border-color:#1677f8;color:#fff}
+.material-list{display:grid;gap:12px}.material-card{display:flex;align-items:center;gap:15px;padding:15px;border:1px solid var(--border,#263247);border-radius:16px;background:var(--card,#111827)}
+.lecture-thumb{width:82px;height:62px;flex:0 0 82px;border-radius:11px;background:linear-gradient(135deg,#102b4d,#145da8);display:grid;place-items:center;color:#fff;font-weight:850}
+.lecture-info{flex:1;min-width:0}.lecture-number{font-size:10px;letter-spacing:1.2px;color:#3c9bff;font-weight:800}.lecture-info h3{font-size:15px;margin:5px 0;overflow-wrap:anywhere}.lecture-duration{font-size:12px;color:var(--muted,#9aa8bc)}
+.lecture-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.player-heading{margin:18px 0}.player-heading h2{margin:5px 0}.player-heading p{color:var(--muted,#9aa8bc);font-size:13px}
+.main-player{width:100%;aspect-ratio:16/9;background:#000;border-radius:16px;overflow:hidden}.main-player video,.main-player iframe{width:100%;height:100%;border:0;display:block}
+.player-navigation{display:flex;justify-content:space-between;gap:12px;margin-top:16px}.player-navigation button{padding:12px 17px;border:1px solid var(--border,#263247);border-radius:10px;background:var(--card,#111827);color:var(--text,#f4f7fb);font-weight:700}.player-navigation button:disabled{opacity:.35;cursor:not-allowed}
+.pdf-toolbar{display:flex;gap:10px;margin:12px 0}.pdf-viewer-large{width:100%;height:75vh;border:1px solid var(--border,#263247);border-radius:12px;background:#fff}
+html[data-theme="light"],body[data-theme="light"]{--bg:#f3f6fb;--card:#fff;--text:#182235;--muted:#64748b;--border:#dbe3ef;color:var(--text);background:var(--bg)}
+html[data-theme="light"] body,body[data-theme="light"]{background:var(--bg);color:var(--text)}
+html[data-theme="light"] .chapter-row,body[data-theme="light"] .chapter-row{color:var(--text)}
+html[data-theme="light"] .theme-toggle,body[data-theme="light"] .theme-toggle{background:#fff;color:#182235}
+@media(max-width:650px){.batch-card{gap:10px;padding:14px;min-height:96px}.batch-card-icon{width:42px;height:42px;flex-basis:42px}.batch-card-info h3{font-size:15px}.batch-card-info p{font-size:11px}.enroll-btn,.batch-open-btn,.primary-action,.secondary-action{padding:9px 11px;font-size:12px}.material-card{gap:10px;padding:11px;flex-wrap:wrap}.lecture-thumb{width:62px;height:52px;flex-basis:62px}.lecture-info h3{font-size:13px}.lecture-actions{width:100%;justify-content:flex-start;padding-left:72px}.theme-toggle{padding:8px 10px;font-size:12px}.pdf-viewer-large{height:68vh}}
+
+
+/* Follow-up refinements */
+.theme-toggle{font-size:0;min-width:42px;width:42px;height:38px;padding:0;display:inline-grid;place-items:center}
+.theme-toggle::before{content:"☼";font-size:17px}
+html[data-theme="light"] .theme-toggle::before,body[data-theme="light"] .theme-toggle::before{content:"☾"}
+/* Keep the home hero/card compact and remove the promotional tagline. */
+.hero,.home-hero,.hero-card{padding-top:clamp(18px,3vw,30px)!important;padding-bottom:clamp(18px,3vw,30px)!important;min-height:0!important}
+.hero h1,.home-hero h1,.hero-card h1{font-size:clamp(25px,4vw,38px)!important}
+.hero p,.home-hero p,.hero-card p{margin-bottom:10px!important}
+.your-goal,.goal-tagline,.home-tagline{display:none!important}
+/* Compact search and top area on My Batches. */
+#subjectSearch{max-width:280px!important;width:min(100%,280px)!important;min-height:40px!important;padding:9px 13px!important;font-size:14px!important}
+.topbar{min-height:58px!important;padding-top:9px!important;padding-bottom:9px!important}
+.page-intro{margin-top:12px!important;margin-bottom:14px!important}
+.page-intro h2{font-size:clamp(22px,3vw,30px)!important}
+.search-batch-result{border-style:dashed}
+#page-learning .page-intro{margin-bottom:16px!important}
+#page-learning .learning-view{margin-top:0!important}
+#page-learning .learning-view> :not(.page-intro):not(.batch-list){display:none!important}
+/* Cleaner navigation icons; use consistent simple line symbols. */
+[data-page="home"]::before{content:"⌂"}
+[data-page="batches"]::before{content:"▦"}
+[data-page="learning"]::before{content:"▣"}
+[data-page="profile"]::before{content:"◎"}
+[data-page]{display:inline-flex;align-items:center;gap:8px}
+[data-page]::before{font-size:18px;line-height:1}
+@media(max-width:650px){
+  #subjectSearch{max-width:220px!important;width:100%!important}
+  .topbar{gap:8px}
+  .hero,.home-hero,.hero-card{padding:18px!important}
+}
+
