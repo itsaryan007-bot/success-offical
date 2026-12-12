@@ -1,4 +1,4 @@
-// SUCCESS OFFICAL student website — upgraded library UI
+// SUCCESS OFFICAL student website
 (() => {
   "use strict";
   const SUPABASE_URL = "https://zsrybfrnvxzdszxcovxi.supabase.co";
@@ -11,6 +11,23 @@
     status.classList.toggle("error", bad);
   };
 
+  // ---------- Theme (runs first so it works even if Supabase fails) ----------
+  function setTheme(theme) {
+    document.documentElement.dataset.theme = theme;
+    document.body.dataset.theme = theme;
+    try { localStorage.setItem("success_offical_theme", theme); } catch {}
+    const meta = $("themeColorMeta");
+    if (meta) meta.setAttribute("content", theme === "dark" ? "#090d16" : "#ffffff");
+    const toggle = $("themeToggle");
+    if (toggle) toggle.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
+  }
+  let savedTheme = "dark";
+  try { savedTheme = localStorage.getItem("success_offical_theme") || "dark"; } catch {}
+  setTheme(savedTheme === "light" ? "light" : "dark");
+  const themeToggle = $("themeToggle");
+  if (themeToggle) themeToggle.addEventListener("click", () =>
+    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark"));
+
   if (!window.supabase || !window.supabase.createClient) {
     setStatus("CONNECTION ISSUE", true);
     console.error("Supabase JS library did not load.");
@@ -21,11 +38,13 @@
   let subjects = [], batches = [], chapters = [], materials = [];
   let selectedSubject = null, selectedBatch = null, selectedChapter = null;
   let activeMaterialList = [], activeMaterialIndex = 0;
+  let pdfToken = 0;
 
   const esc = (v="") => String(v).replace(/[&<>"']/g, c => ({
     "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
   }[c]));
 
+  // ---------- Enrollment ----------
   const ENROLL_KEY = "success_offical_enrolled_batches_v1";
   function enrolledIds() {
     try { return JSON.parse(localStorage.getItem(ENROLL_KEY) || "[]"); }
@@ -35,81 +54,87 @@
   function enroll(id) {
     const ids = enrolledIds();
     if (!ids.includes(id)) ids.push(id);
-    localStorage.setItem(ENROLL_KEY, JSON.stringify(ids));
-    renderBatches();
+    try { localStorage.setItem(ENROLL_KEY, JSON.stringify(ids)); } catch {}
     showPage("learning");
-    renderLearning();
+  }
+
+  // ---------- Navigation ----------
+  const filterRow = () => $("filterRow");
+  const searchInput = () => $("subjectSearch");
+  function setFilter(visible, placeholder) {
+    if (filterRow()) filterRow().hidden = !visible;
+    if (searchInput() && placeholder) searchInput().placeholder = placeholder;
   }
 
   function showPage(page) {
+    pdfToken++;
     document.querySelectorAll(".page").forEach(p => p.classList.toggle("active", p.id === `page-${page}`));
-    document.querySelectorAll("[data-page]").forEach(b => b.classList.toggle("active", b.dataset.page === page));
+    document.querySelectorAll(".nav-item,.mobile-nav-item").forEach(b => b.classList.toggle("active", b.dataset.page === page));
     const title = $("topbarTitle");
     if (title) title.textContent = page === "batches" ? "All Batches" : page === "learning" ? "My Learning" : page[0].toUpperCase()+page.slice(1);
     if (page === "learning") renderLearning();
-    if (page === "batches") renderSubjects();
+    window.scrollTo({ top: 0 });
+  }
+
+  function resetLibrary() {
+    const view = $("libraryView");
+    if (!view) return;
+    pdfToken++;
+    selectedSubject = selectedBatch = selectedChapter = null;
+    view.innerHTML = `<div class="subject-grid batches-grid" id="allSubjects"></div><div class="empty-note" id="libraryNote"></div>`;
+    if (searchInput()) searchInput().value = "";
+    setFilter(true, "Search subjects...");
+    renderSubjects();
   }
 
   document.querySelectorAll("[data-page]").forEach(el => {
-    el.addEventListener("click", () => {
+    el.addEventListener("click", (e) => {
+      e.preventDefault();
       const page = el.dataset.page;
-      if (page) showPage(page);
+      if (!page) return;
+      if (page === "batches") resetLibrary();
+      showPage(page);
     });
   });
 
-  // Theme preference; works with the existing dark theme and a light-mode override.
-  function setTheme(theme) {
-    document.documentElement.dataset.theme = theme;
-    document.body.dataset.theme = theme;
-    localStorage.setItem("success_offical_theme", theme);
-    const toggle = $("themeToggle");
-    if (toggle) {
-      toggle.setAttribute("aria-label", theme === "dark" ? "Switch to light theme" : "Switch to dark theme");
-      toggle.textContent = theme === "dark" ? "☀ Light" : "☾ Dark";
-    }
+  // ---------- Subjects ----------
+  const SUBJECT_ICONS = { english:"Aa", gk:"GK", maths:"∑", math:"∑", reasoning:"◈", computer:"</>" };
+  function subjectGlyph(name="") {
+    const key = name.toLowerCase().replace(/[^a-z]/g, "");
+    for (const k in SUBJECT_ICONS) if (key.includes(k)) return SUBJECT_ICONS[k];
+    return (name.trim()[0] || "•").toUpperCase();
   }
-  const savedTheme = localStorage.getItem("success_offical_theme") || "dark";
-  setTheme(savedTheme);
-  let themeToggle = $("themeToggle");
-  if (!themeToggle) {
-    const topbar = document.querySelector(".topbar");
-    if (topbar) {
-      themeToggle = document.createElement("button");
-      themeToggle.id = "themeToggle";
-      themeToggle.className = "theme-toggle";
-      topbar.appendChild(themeToggle);
-    }
+  function batchCount(subjectId) {
+    return batches.filter(b => b.subject_id === subjectId && b.is_active !== false).length;
   }
-  if (themeToggle) {
-    setTheme(savedTheme);
-    themeToggle.addEventListener("click", () => setTheme(
-      (document.documentElement.dataset.theme || "dark") === "dark" ? "light" : "dark"
-    ));
+  function subjectCard(s) {
+    const n = batchCount(s.id);
+    return `<button class="subject-card" data-subject="${esc(s.id)}">
+      <span class="subject-icon">${esc(subjectGlyph(s.name))}</span>
+      <span class="subject-card-title">${esc(s.name)}</span>
+      <span class="subject-card-meta">${n} ${n === 1 ? "batch" : "batches"}</span>
+      <span class="subject-card-arrow">→</span></button>`;
   }
 
-  function subjectCard(s) {
-    return `<button class="subject-card" data-subject="${esc(s.id)}">
-      <span class="subject-icon">✦</span><span class="subject-card-title">${esc(s.name)}</span>
-      <span class="subject-card-arrow">→</span></button>`;
+  function openSubject(id) {
+    selectedSubject = subjects.find(s => s.id === id);
+    if (searchInput()) searchInput().value = "";
+    showPage("batches");
+    renderBatches();
   }
 
   function renderSubjects(filter="") {
     const q = filter.trim().toLowerCase();
     const subjectMatches = subjects.filter(s => s.name.toLowerCase().includes(q));
     const batchMatches = q ? batches.filter(b => b.is_active !== false && b.name.toLowerCase().includes(q)) : [];
-    const subjectHtml = subjectMatches.map(subjectCard).join("");
-    const batchHtml = batchMatches.map(b => `<button class="subject-card search-batch-result" data-search-batch="${esc(b.id)}">
+    const html = subjectMatches.map(subjectCard).join("") + batchMatches.map(b => `<button class="subject-card search-batch-result" data-search-batch="${esc(b.id)}">
       <span class="subject-icon">▦</span><span class="subject-card-title">${esc(b.name)}</span>
       <span class="subject-card-arrow">→</span></button>`).join("");
-    const html = (subjectHtml + batchHtml) || `<div class="empty-note">No subjects or batches found.</div>`;
     if ($("homeSubjects")) $("homeSubjects").innerHTML = subjects.slice(0,5).map(subjectCard).join("");
-    if ($("allSubjects")) $("allSubjects").innerHTML = html;
+    if ($("allSubjects")) $("allSubjects").innerHTML = html || `<div class="empty-note">No subjects or batches found.</div>`;
     const note = $("libraryNote");
     if (note) note.textContent = "";
-    document.querySelectorAll("[data-subject]").forEach(el => el.addEventListener("click", () => {
-      selectedSubject = subjects.find(s => s.id === el.dataset.subject);
-      renderBatches();
-    }));
+    document.querySelectorAll("[data-subject]").forEach(el => el.addEventListener("click", () => openSubject(el.dataset.subject)));
     document.querySelectorAll("[data-search-batch]").forEach(el => el.addEventListener("click", () => {
       selectedBatch = batches.find(b => b.id === el.dataset.searchBatch);
       selectedSubject = subjects.find(s => s.id === selectedBatch?.subject_id);
@@ -117,23 +142,30 @@
     }));
   }
 
+  // ---------- Batches ----------
+  function batchCard(b, { learning=false } = {}) {
+    const sub = learning ? (subjects.find(s => s.id === b.subject_id)?.name || "Course") : (b.description || "Complete video lectures and PDF study material");
+    const actions = learning
+      ? `<button class="primary-action" data-learning-batch="${esc(b.id)}">Continue <span class="btn-arrow">→</span></button>`
+      : `<button class="enroll-btn ${isEnrolled(b.id) ? "is-enrolled" : ""}" data-enroll="${esc(b.id)}">${isEnrolled(b.id) ? "Enrolled ✓" : "Enroll"}</button>
+         <button class="batch-open-btn" data-batch="${esc(b.id)}" aria-label="Open ${esc(b.name)}">→</button>`;
+    return `<article class="batch-card">
+      <div class="batch-card-icon"><svg class="ico"><use href="#i-grid"/></svg></div>
+      <div class="batch-card-info"><h3>${esc(b.name)}</h3><p>${esc(sub)}</p></div>
+      <div class="batch-card-actions">${actions}</div></article>`;
+  }
+
   function renderBatches(filter="") {
     const view = $("libraryView");
-    if (!view) return;
-    const q = filter.trim().toLowerCase();
-    const list = batches.filter(b => b.subject_id === selectedSubject?.id && b.is_active !== false && b.name.toLowerCase().includes(q));
+    if (!view || !selectedSubject) return;
+    pdfToken++;
+    setFilter(true, "Search batches...");
+    const q = (typeof filter === "string" ? filter : "").trim().toLowerCase();
+    const list = batches.filter(b => b.subject_id === selectedSubject.id && b.is_active !== false && b.name.toLowerCase().includes(q));
     view.innerHTML = `<button class="text-btn" id="backSubjects">← All subjects</button>
-      <div class="page-intro"><div class="eyebrow">${esc(selectedSubject?.name || "")}</div><h2>Available <span>Batches</span></h2></div>
-      <div class="batch-list">${list.length ? list.map(b => `<article class="batch-card">
-        <div class="batch-card-icon">▦</div><div class="batch-card-info"><h3>${esc(b.name)}</h3>
-        <p>${esc(b.description || "Complete video lectures and PDF study material")}</p></div>
-        <button class="enroll-btn ${isEnrolled(b.id) ? "is-enrolled" : ""}" data-enroll="${esc(b.id)}">${isEnrolled(b.id) ? "Enrolled ✓" : "Enroll"}</button>
-        <button class="batch-open-btn" data-batch="${esc(b.id)}" aria-label="Open ${esc(b.name)}">→</button>
-      </article>`).join("") : `<div class="empty-note">No batches available in this subject yet.</div>`}</div>`;
-    $("backSubjects").onclick = () => {
-      view.innerHTML = `<div class="subject-grid batches-grid" id="allSubjects"></div><div class="empty-note" id="libraryNote"></div>`;
-      renderSubjects($("subjectSearch")?.value || "");
-    };
+      <div class="page-intro"><div class="eyebrow">${esc(selectedSubject.name)}</div><h2>Available <span>Batches</span></h2></div>
+      <div class="batch-list">${list.length ? list.map(b => batchCard(b)).join("") : `<div class="empty-note">No batches found.</div>`}</div>`;
+    $("backSubjects").onclick = resetLibrary;
     view.querySelectorAll("[data-enroll]").forEach(el => el.addEventListener("click", () => enroll(el.dataset.enroll)));
     view.querySelectorAll("[data-batch]").forEach(el => el.addEventListener("click", () => {
       selectedBatch = batches.find(b => b.id === el.dataset.batch);
@@ -141,24 +173,16 @@
     }));
   }
 
+  // ---------- My Learning (only enrolled batches) ----------
   function renderLearning() {
-    const page = $("page-learning");
-    if (!page) return;
-    let target = $("learningView");
-    if (!target) {
-      target = document.createElement("div");
-      target.id = "learningView";
-      target.className = "learning-view";
-      page.appendChild(target);
-    }
+    const target = $("learningView");
+    if (!target) return;
     const ids = enrolledIds();
     const list = batches.filter(b => ids.includes(b.id));
-    target.innerHTML = `<div class="page-intro"><div class="eyebrow">YOUR LIBRARY</div><h2>My <span>Learning</span></h2></div>
-      <div class="batch-list">${list.length ? list.map(b => `<article class="batch-card">
-        <div class="batch-card-icon">▦</div><div class="batch-card-info"><h3>${esc(b.name)}</h3>
-        <p>${esc(subjects.find(s => s.id === b.subject_id)?.name || "Course")}</p></div>
-        <button class="batch-open-btn" data-learning-batch="${esc(b.id)}">Continue →</button>
-      </article>`).join("") : `<div class="empty-note">You haven't enrolled in any batches yet. Go to All Batches and tap Enroll.</div>`}</div>`;
+    target.innerHTML = `<div class="page-intro compact"><h1>My <span>Learning</span></h1></div>
+      <div class="batch-list">${list.length
+        ? list.map(b => batchCard(b, { learning:true })).join("")
+        : `<div class="learning-empty">No enrolled batches yet.<br>Open All Batches and tap Enroll.</div>`}</div>`;
     target.querySelectorAll("[data-learning-batch]").forEach(el => el.addEventListener("click", () => {
       selectedBatch = batches.find(b => b.id === el.dataset.learningBatch);
       selectedSubject = subjects.find(s => s.id === selectedBatch?.subject_id);
@@ -167,21 +191,29 @@
     }));
   }
 
+  // ---------- Chapters ----------
   function renderChapters() {
     const view = $("libraryView");
-    const list = chapters.filter(c => c.batch_id === selectedBatch?.id);
+    if (!view || !selectedBatch) return;
+    pdfToken++;
+    setFilter(false);
+    const list = chapters.filter(c => c.batch_id === selectedBatch.id);
     view.innerHTML = `<button class="text-btn" id="backBatches">← All batches</button>
-      <div class="page-intro"><div class="eyebrow">${esc(selectedSubject?.name || "")}</div><h2>${esc(selectedBatch?.name || "")}</h2></div>
+      <div class="page-intro"><div class="eyebrow">${esc(selectedSubject?.name || "")}</div><h2>${esc(selectedBatch.name || "")}</h2></div>
       <div class="chapter-list">${list.length ? list.map((c,i) => `<button class="chapter-row" data-chapter="${esc(c.id)}">
         <span class="chapter-number">${String(i+1).padStart(2,"0")}</span><span>${esc(c.name)}</span><span class="chapter-arrow">→</span>
       </button>`).join("") : `<div class="empty-note">No chapters available yet.</div>`}</div>`;
-    $("backBatches").onclick = renderBatches;
+    $("backBatches").onclick = () => {
+      if (selectedSubject) { if (searchInput()) searchInput().value = ""; renderBatches(); }
+      else resetLibrary();
+    };
     view.querySelectorAll("[data-chapter]").forEach(el => el.addEventListener("click", () => {
       selectedChapter = chapters.find(c => c.id === el.dataset.chapter);
       renderMaterials("video");
     }));
   }
 
+  // ---------- Helpers ----------
   function youtubeEmbed(url, autoplay=false) {
     try {
       const u = new URL(url);
@@ -200,8 +232,11 @@
     return h ? `${h}:${String(m).padStart(2,"0")}:${String(s).padStart(2,"0")}` : `${m}:${String(s).padStart(2,"0")}`;
   }
 
+  // ---------- Materials ----------
   function renderMaterials(tab="video") {
     const view = $("libraryView");
+    pdfToken++;
+    setFilter(false);
     const all = materials.filter(m => m.chapter_id === selectedChapter?.id);
     const list = all.filter(m => m.material_type === tab);
     view.innerHTML = `<button class="text-btn" id="backChapters">← All chapters</button>
@@ -213,19 +248,17 @@
         <h3>${esc(m.title)}</h3><div class="lecture-duration">${tab==="video"?formatDuration(m.duration_seconds):"PDF Study Material"}</div></div>
         <div class="lecture-actions">${tab==="video"
           ? `<button class="primary-action" data-play="${i}">▶ Play</button>`
-          : `<button class="primary-action" data-view-pdf="${i}">View PDF</button><a class="secondary-action" href="${esc(m.media_url||"")}" download>Download PDF</a>`}
+          : `<button class="primary-action" data-view-pdf="${i}">View PDF</button><button class="secondary-action" data-download="${i}">↓ Download</button>`}
         </div></article>`).join("") : `<div class="empty-note">No ${tab==="video"?"videos":"PDFs"} in this chapter yet.</div>`}</div>`;
-    $("backChapters").onclick = renderChapters;
+    $("backChapters").onclick = () => renderChapters();
     view.querySelectorAll("[data-tab]").forEach(el => el.addEventListener("click", () => renderMaterials(el.dataset.tab)));
     view.querySelectorAll("[data-play]").forEach(el => el.addEventListener("click", () => {
       activeMaterialList = list;
       activeMaterialIndex = Number(el.dataset.play);
       renderVideoPlayer();
     }));
-    view.querySelectorAll("[data-view-pdf]").forEach(el => el.addEventListener("click", () => {
-      const m = list[Number(el.dataset.viewPdf)];
-      renderPdfViewer(m);
-    }));
+    view.querySelectorAll("[data-view-pdf]").forEach(el => el.addEventListener("click", () => renderPdfViewer(list[Number(el.dataset.viewPdf)])));
+    view.querySelectorAll("[data-download]").forEach(el => el.addEventListener("click", () => downloadPdf(list[Number(el.dataset.download)], el)));
   }
 
   function renderVideoPlayer() {
@@ -244,15 +277,88 @@
     $("nextLecture").onclick = () => { if (activeMaterialIndex<activeMaterialList.length-1) { activeMaterialIndex++; renderVideoPlayer(); } };
   }
 
-  function renderPdfViewer(m) {
-    const view = $("libraryView"), url = m.media_url || "";
-    view.innerHTML = `<button class="text-btn" id="backPdfList">← Back to PDFs</button>
-      <div class="player-heading"><div class="eyebrow">${esc(selectedChapter?.name||"")}</div><h2>${esc(m.title)}</h2></div>
-      <div class="pdf-toolbar"><a class="primary-action" href="${esc(url)}" target="_blank" rel="noopener">Open PDF</a><a class="secondary-action" href="${esc(url)}" download>Download PDF</a></div>
-      <iframe class="pdf-frame pdf-viewer-large" src="${esc(url)}#toolbar=0&navpanes=0" title="${esc(m.title)}"></iframe>`;
-    $("backPdfList").onclick = () => renderMaterials("pdf");
+  // ---------- PDF: render inside the page (no auto-download) ----------
+  const PDFJS_VER = "3.11.174";
+  const PDFJS_SRC = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VER}/pdf.min.js`;
+  const PDFJS_WORKER = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${PDFJS_VER}/pdf.worker.min.js`;
+  let pdfjsPromise = null;
+  function loadPdfJs() {
+    if (window.pdfjsLib) return Promise.resolve(window.pdfjsLib);
+    if (!pdfjsPromise) pdfjsPromise = new Promise((resolve, reject) => {
+      const s = document.createElement("script");
+      s.src = PDFJS_SRC;
+      s.onload = () => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER; resolve(window.pdfjsLib); };
+      s.onerror = () => { pdfjsPromise = null; reject(new Error("PDF engine failed to load")); };
+      document.head.appendChild(s);
+    });
+    return pdfjsPromise;
   }
 
+  async function drawPdf(url, box, token, pagesLabel) {
+    const lib = await loadPdfJs();
+    const pdf = await lib.getDocument({ url }).promise;
+    if (token !== pdfToken) return;
+    box.innerHTML = "";
+    if (pagesLabel) pagesLabel.textContent = `${pdf.numPages} page${pdf.numPages === 1 ? "" : "s"}`;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    for (let n = 1; n <= pdf.numPages; n++) {
+      if (token !== pdfToken) return;
+      const page = await pdf.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const cssScale = Math.max(0.5, (box.clientWidth - 20) / base.width);
+      const vp = page.getViewport({ scale: cssScale * dpr });
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.floor(vp.width);
+      canvas.height = Math.floor(vp.height);
+      box.appendChild(canvas);
+      await page.render({ canvasContext: canvas.getContext("2d"), viewport: vp }).promise;
+    }
+  }
+
+  function renderPdfViewer(m) {
+    const view = $("libraryView"), url = m.media_url || "";
+    const token = ++pdfToken;
+    setFilter(false);
+    view.innerHTML = `<button class="text-btn" id="backPdfList">← Back to PDFs</button>
+      <div class="player-heading"><div class="eyebrow">${esc(selectedChapter?.name||"")}</div><h2>${esc(m.title)}</h2></div>
+      <div class="pdf-toolbar"><button class="secondary-action" id="pdfDownload">↓ Download PDF</button><span class="pdf-pages" id="pdfPages"></span></div>
+      <div class="pdf-reader" id="pdfReader"><div class="pdf-status">Loading PDF…</div></div>`;
+    $("backPdfList").onclick = () => renderMaterials("pdf");
+    $("pdfDownload").onclick = (e) => downloadPdf(m, e.currentTarget);
+    const box = $("pdfReader");
+    drawPdf(url, box, token, $("pdfPages")).catch(err => {
+      if (token !== pdfToken) return;
+      console.error("PDF render failed:", err);
+      // Fallback: Google's embedded viewer (shows the file instead of downloading it)
+      box.innerHTML = `<iframe class="pdf-fallback" title="${esc(m.title)}" src="https://docs.google.com/viewer?embedded=true&url=${encodeURIComponent(url)}"></iframe>`;
+    });
+  }
+
+  async function downloadPdf(m, btn) {
+    const url = m?.media_url || "";
+    if (!url) return;
+    const label = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "Downloading…"; }
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const blob = new Blob([await res.blob()], { type: "application/pdf" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = (String(m.title || "document").replace(/[\\/:*?"<>|]+/g, "").trim() || "document") + ".pdf";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    } catch (err) {
+      console.error("Download failed:", err);
+      window.open(url, "_blank", "noopener");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = label; }
+    }
+  }
+
+  // ---------- Data ----------
   async function loadLibrary() {
     try {
       const [s,b,c,m] = await Promise.all([
@@ -264,7 +370,8 @@
       const error = s.error || b.error || c.error || m.error;
       if (error) throw error;
       subjects=s.data||[]; batches=b.data||[]; chapters=c.data||[]; materials=m.data||[];
-      renderSubjects();
+      if ($("allSubjects")) renderSubjects(searchInput()?.value || "");
+      else renderSubjects();
       renderLearning();
       setStatus("LIVE LIBRARY");
     } catch (err) {
@@ -275,10 +382,12 @@
     }
   }
 
-  if ($("subjectSearch")) $("subjectSearch").addEventListener("input", e => {
-    const activeLibrary = $("libraryView");
-    if (activeLibrary && selectedSubject && activeLibrary.querySelector("#backSubjects")) renderBatches(e.target.value);
-    else renderSubjects(e.target.value);
+  if (searchInput()) searchInput().addEventListener("input", e => {
+    const view = $("libraryView");
+    if (view && selectedSubject && view.querySelector("#backSubjects")) renderBatches(e.target.value);
+    else if ($("allSubjects")) renderSubjects(e.target.value);
   });
+
+  renderLearning();
   loadLibrary();
 })();

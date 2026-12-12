@@ -1,14 +1,24 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <meta name="theme-color" content="#090d16">
+  <meta name="theme-color" content="#090d16" id="themeColorMeta">
   <title>SUCCESS OFFICAL — Learn Without Limits</title>
   <meta name="description" content="Your learning space for English, GK, Maths, Reasoning and Computer.">
-  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="style.css?v=20261212b">
 </head>
-<body>
+<body data-theme="dark">
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <symbol id="i-home" viewBox="0 0 24 24"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h14V10"/></symbol>
+    <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M10 8.5l5.5 3.5-5.5 3.5z"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-6 8-6s8 2 8 6"/></symbol>
+    <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></symbol>
+    <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 13.5A9 9 0 1110.5 3a7 7 0 0010.5 10.5z"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></symbol>
+  </svg>
+
   <div class="app-shell">
     <aside class="sidebar">
       <a class="brand" href="#" data-page="home" aria-label="SUCCESS OFFICAL home">
@@ -17,10 +27,10 @@
       </a>
       <div class="side-label">MENU</div>
       <nav class="side-nav" aria-label="Main navigation">
-        <button class="nav-item active" data-page="home"><span class="nav-icon">⌂</span>Home</button>
-        <button class="nav-item" data-page="batches"><span class="nav-icon">▦</span>All Batches</button>
-        <button class="nav-item" data-page="learning"><span class="nav-icon">▶</span>My Learning</button>
-        <button class="nav-item" data-page="profile"><span class="nav-icon">◉</span>Profile</button>
+        <button class="nav-item active" data-page="home"><svg class="ico"><use href="#i-home"/></svg>Home</button>
+        <button class="nav-item" data-page="batches"><svg class="ico"><use href="#i-grid"/></svg>All Batches</button>
+        <button class="nav-item" data-page="learning"><svg class="ico"><use href="#i-play"/></svg>My Learning</button>
+        <button class="nav-item" data-page="profile"><svg class="ico"><use href="#i-user"/></svg>Profile</button>
       </nav>
       <div class="sidebar-bottom">
         <div class="sidebar-note"><span class="live-dot"></span><span>YOUR LEARNING SPACE</span></div>
@@ -32,7 +42,13 @@
       <header class="topbar">
         <div class="mobile-brand"><span class="brand-mark">S</span><strong>SUCCESS <em>OFFICAL</em></strong></div>
         <div class="topbar-title" id="topbarTitle">Home</div>
-        <div class="topbar-right"><span class="status-pill" id="connectionStatus"><i></i> CONNECTING</span><div class="avatar">S</div></div>
+        <div class="topbar-right">
+          <span class="status-pill" id="connectionStatus"><i></i> CONNECTING</span>
+          <button class="theme-toggle" id="themeToggle" type="button" aria-label="Switch theme">
+            <svg class="ico icon-sun"><use href="#i-sun"/></svg>
+            <svg class="ico icon-moon"><use href="#i-moon"/></svg>
+          </button>
+        </div>
       </header>
 
       <section class="page active" id="page-home">
@@ -41,35 +57,27 @@
             <div class="eyebrow"><span class="eyebrow-line"></span> YOUR NEXT CHAPTER STARTS HERE</div>
             <h1>Learn today.<br><span>Lead tomorrow.</span></h1>
             <p>One place for your classes, study materials and learning journey.</p>
-            <button class="primary-btn" data-page="batches">Explore batches <span>→</span></button>
+            <button class="primary-btn" data-page="batches">Explore batches <span class="btn-arrow">→</span></button>
           </div>
           <div class="hero-art" aria-hidden="true">
             <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div>
             <div class="hero-core"><span>S</span></div>
-            <div class="float-card card-top"><b>05</b><small>SUBJECTS</small></div>
             <div class="float-card card-bottom"><span class="tiny-pulse"></span><small>YOUR STUDY SPACE</small></div>
           </div>
           <div class="hero-glow"></div>
         </div>
 
         <div class="section-heading">
-          <div><div class="eyebrow">START LEARNING</div><h2>Explore subjects</h2></div>
-          <button class="text-btn" data-page="batches">View all <span>→</span></button>
+          <h2>Explore subjects</h2>
+          <button class="text-btn" data-page="batches">View all <span class="btn-arrow">→</span></button>
         </div>
         <div class="subject-grid" id="homeSubjects"></div>
-
-        <div class="bottom-banner">
-          <div class="banner-icon">✦</div>
-          <div><strong>Your goals deserve a plan.</strong><p>Choose a subject and pick up where your preparation begins.</p></div>
-          <button class="outline-btn" data-page="batches">Browse library</button>
-        </div>
       </section>
 
       <section class="page" id="page-batches">
-        <div class="page-intro"><div class="eyebrow">YOUR STUDY LIBRARY</div><h1>All <span>Batches</span></h1><p>Choose a subject to explore available batches and classes.</p></div>
-        <div class="filter-row">
-          <div class="search-box"><span>⌕</span><input id="subjectSearch" type="search" placeholder="Search subjects..." aria-label="Search subjects"></div>
-          <span class="count-label">05 SUBJECTS</span>
+        <div class="page-intro compact"><h1>All <span>Batches</span></h1></div>
+        <div class="filter-row" id="filterRow">
+          <div class="search-box"><svg class="ico"><use href="#i-search"/></svg><input id="subjectSearch" type="search" placeholder="Search subjects..." aria-label="Search"></div>
         </div>
         <div id="libraryView">
           <div class="subject-grid batches-grid" id="allSubjects"></div>
@@ -78,13 +86,7 @@
       </section>
 
       <section class="page" id="page-learning">
-        <div class="page-intro"><div class="eyebrow">YOUR PERSONAL SPACE</div><h1>My <span>Learning</span></h1><p>Your recently watched classes and learning progress will appear here.</p></div>
-        <div class="empty-state">
-          <div class="empty-illustration"><div class="play-ring">▶</div><span class="spark spark-a">✦</span><span class="spark spark-b">✧</span></div>
-          <h2>Your learning journey starts here</h2>
-          <p>Once you start watching classes, you can find your recent activity here.</p>
-          <button class="primary-btn" data-page="batches">Explore subjects <span>→</span></button>
-        </div>
+        <div id="learningView" class="learning-view"></div>
       </section>
 
       <section class="page" id="page-profile">
@@ -96,14 +98,14 @@
       </section>
 
       <nav class="mobile-nav" aria-label="Mobile navigation">
-        <button class="mobile-nav-item active" data-page="home"><span>⌂</span><small>Home</small></button>
-        <button class="mobile-nav-item" data-page="batches"><span>▦</span><small>Batches</small></button>
-        <button class="mobile-nav-item" data-page="learning"><span>▶</span><small>Learning</small></button>
-        <button class="mobile-nav-item" data-page="profile"><span>◉</span><small>Profile</small></button>
+        <button class="mobile-nav-item active" data-page="home"><svg class="ico"><use href="#i-home"/></svg><small>Home</small></button>
+        <button class="mobile-nav-item" data-page="batches"><svg class="ico"><use href="#i-grid"/></svg><small>Batches</small></button>
+        <button class="mobile-nav-item" data-page="learning"><svg class="ico"><use href="#i-play"/></svg><small>Learning</small></button>
+        <button class="mobile-nav-item" data-page="profile"><svg class="ico"><use href="#i-user"/></svg><small>Profile</small></button>
       </nav>
     </main>
   </div>
   <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-  <script src="script.js?v=20261212fix"></script>
+  <script src="script.js?v=20261212b"></script>
 </body>
 </html>
