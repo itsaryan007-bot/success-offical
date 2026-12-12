@@ -145,3 +145,8 @@ button{cursor:pointer}
  .library-header h2{font-size:23px}.library-item{padding:13px;gap:11px}
  .library-item-icon{width:39px;height:39px;flex-basis:39px}.pdf-frame{height:70vh}
 }
+
+/* PDF upload control */
+#pdfUploadArea{grid-column:1/-1;border:1px dashed #456486;border-radius:10px;padding:14px;background:#0b1726}
+#pdfUploadArea small{display:block;margin-top:5px}
+@media(max-width:620px){#pdfUploadArea{grid-column:auto}}
