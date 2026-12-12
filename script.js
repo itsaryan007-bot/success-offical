@@ -94,22 +94,34 @@
   }
 
   function renderSubjects(filter="") {
-    const list = subjects.filter(s => s.name.toLowerCase().includes(filter.toLowerCase()));
-    const html = list.length ? list.map(subjectCard).join("") : `<div class="empty-note">No subjects found.</div>`;
+    const q = filter.trim().toLowerCase();
+    const subjectMatches = subjects.filter(s => s.name.toLowerCase().includes(q));
+    const batchMatches = q ? batches.filter(b => b.is_active !== false && b.name.toLowerCase().includes(q)) : [];
+    const subjectHtml = subjectMatches.map(subjectCard).join("");
+    const batchHtml = batchMatches.map(b => `<button class="subject-card search-batch-result" data-search-batch="${esc(b.id)}">
+      <span class="subject-icon">▦</span><span class="subject-card-title">${esc(b.name)}</span>
+      <span class="subject-card-arrow">→</span></button>`).join("");
+    const html = (subjectHtml + batchHtml) || `<div class="empty-note">No subjects or batches found.</div>`;
     if ($("homeSubjects")) $("homeSubjects").innerHTML = subjects.slice(0,5).map(subjectCard).join("");
     if ($("allSubjects")) $("allSubjects").innerHTML = html;
     const note = $("libraryNote");
-    if (note) note.textContent = list.length ? "" : "No subjects available.";
+    if (note) note.textContent = "";
     document.querySelectorAll("[data-subject]").forEach(el => el.addEventListener("click", () => {
       selectedSubject = subjects.find(s => s.id === el.dataset.subject);
       renderBatches();
     }));
+    document.querySelectorAll("[data-search-batch]").forEach(el => el.addEventListener("click", () => {
+      selectedBatch = batches.find(b => b.id === el.dataset.searchBatch);
+      selectedSubject = subjects.find(s => s.id === selectedBatch?.subject_id);
+      renderChapters();
+    }));
   }
 
-  function renderBatches() {
+  function renderBatches(filter="") {
     const view = $("libraryView");
     if (!view) return;
-    const list = batches.filter(b => b.subject_id === selectedSubject?.id && b.is_active !== false);
+    const q = filter.trim().toLowerCase();
+    const list = batches.filter(b => b.subject_id === selectedSubject?.id && b.is_active !== false && b.name.toLowerCase().includes(q));
     view.innerHTML = `<button class="text-btn" id="backSubjects">← All subjects</button>
       <div class="page-intro"><div class="eyebrow">${esc(selectedSubject?.name || "")}</div><h2>Available <span>Batches</span></h2></div>
       <div class="batch-list">${list.length ? list.map(b => `<article class="batch-card">
@@ -237,7 +249,7 @@
     view.innerHTML = `<button class="text-btn" id="backPdfList">← Back to PDFs</button>
       <div class="player-heading"><div class="eyebrow">${esc(selectedChapter?.name||"")}</div><h2>${esc(m.title)}</h2></div>
       <div class="pdf-toolbar"><a class="primary-action" href="${esc(url)}" target="_blank" rel="noopener">Open PDF</a><a class="secondary-action" href="${esc(url)}" download>Download PDF</a></div>
-      <iframe class="pdf-frame pdf-viewer-large" src="${esc(url)}" title="${esc(m.title)}"></iframe>`;
+      <iframe class="pdf-frame pdf-viewer-large" src="${esc(url)}#toolbar=0&navpanes=0" title="${esc(m.title)}"></iframe>`;
     $("backPdfList").onclick = () => renderMaterials("pdf");
   }
 
@@ -263,6 +275,10 @@
     }
   }
 
-  if ($("subjectSearch")) $("subjectSearch").addEventListener("input", e => renderSubjects(e.target.value));
+  if ($("subjectSearch")) $("subjectSearch").addEventListener("input", e => {
+    const activeLibrary = $("libraryView");
+    if (activeLibrary && selectedSubject && activeLibrary.querySelector("#backSubjects")) renderBatches(e.target.value);
+    else renderSubjects(e.target.value);
+  });
   loadLibrary();
 })();
