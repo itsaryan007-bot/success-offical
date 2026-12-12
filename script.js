@@ -1,5 +1,5 @@
 // SUCCESS OFFICAL — Supabase-connected learner website
-// Public publishable key is safe in the browser when Row Level Security is enabled.
+// Public publishable key is safe to use in the browser when Row Level Security is enabled.
 const SUPABASE_URL = "https://zsrybfrnvxzdszxcovxi.supabase.co";
 const SUPABASE_ANON_KEY = "sb_publishable_zs76rYXV78qbCFy4E81JXA_bOMJkQEz";
 
@@ -45,11 +45,11 @@ function showPage(page) {
   document.querySelectorAll(".page").forEach(el => el.classList.toggle("active", el.id === `page-${valid}`));
   document.querySelectorAll("[data-page]").forEach(el => el.classList.toggle("active", el.dataset.page === valid));
   const titles = {home:"Home", batches:"All Batches", learning:"My Learning", profile:"Profile"};
-  if ($("topbarTitle")) $("topbarTitle").textContent = titles[valid];
+  $("topbarTitle").textContent = titles[valid];
   window.scrollTo({top:0, behavior:"smooth"});
 }
 function renderSubjects() {
-  if ($("homeSubjects")) $("homeSubjects").innerHTML = subjects.map(subjectCard).join("");
+  $("homeSubjects").innerHTML = subjects.map(subjectCard).join("");
   if ($("allSubjects")) $("allSubjects").innerHTML = subjects.map(subjectCard).join("");
   if ($("libraryNote")) {
     $("libraryNote").textContent = subjects.length
@@ -63,8 +63,6 @@ function renderLibraryHome() {
   $("libraryView").innerHTML = `<div class="subject-grid batches-grid" id="allSubjects"></div>
     <div class="empty-note" id="libraryNote">Select a subject to view its available batches.</div>`;
   renderSubjects();
-  const search = $("subjectSearch");
-  if (search) search.value = "";
 }
 async function loadSubjects() {
   try {
@@ -78,28 +76,25 @@ async function loadSubjects() {
   } catch (error) {
     console.error("Subjects load error:", error);
     setStatus("CONNECTION ISSUE", true);
-    if ($("libraryNote")) $("libraryNote").textContent = "Could not load the library. Please refresh the page and try again.";
-    if ($("homeSubjects")) $("homeSubjects").innerHTML = fallbackSubjects.map(name =>
-      `<div class="subject-card"><span class="subject-icon">${iconFor(name)}</span><strong>${esc(name)}</strong><small>${esc(subjectMeta[name].detail)}</small></div>`
+    $("libraryNote").textContent = "Could not load the library. Please refresh the page and try again.";
+    $("homeSubjects").innerHTML = fallbackSubjects.map(name =>
+      `<div class="subject-card"><span class="subject-icon">${iconFor(name)}</span><strong>${name}</strong><small>${subjectMeta[name].detail}</small></div>`
     ).join("");
   }
 }
-function libraryHeader(title, subtitle, backLabel) {
+function libraryHeader(title, subtitle, backLabel, backAction) {
   return `<div class="library-header">
-    <button class="back-btn" id="libraryBack" type="button">← ${esc(backLabel)}</button>
+    <button class="back-btn" id="libraryBack">← ${esc(backLabel)}</button>
     <div class="eyebrow">YOUR STUDY LIBRARY</div>
     <h2>${esc(title)}</h2><p>${esc(subtitle)}</p>
   </div><div id="libraryItems"></div>`;
 }
 function showLibraryMarkup(markup, backAction) {
   $("libraryView").innerHTML = markup;
-  const backButton = $("libraryBack");
-  if (backButton && typeof backAction === "function") {
-    backButton.addEventListener("click", backAction);
-  }
+  $("libraryBack")?.addEventListener("click", backAction);
 }
 function itemCard(title, subtitle, id, kind, icon = "▦") {
-  return `<button class="library-item" data-${kind}-id="${esc(id)}" type="button">
+  return `<button class="library-item" data-${kind}-id="${esc(id)}">
     <span class="library-item-icon">${icon}</span>
     <span class="library-item-copy"><strong>${esc(title)}</strong><small>${esc(subtitle || "")}</small></span>
     <span class="library-item-arrow">›</span>
@@ -110,13 +105,10 @@ function showEmpty(message) {
 }
 async function openSubject(id, name) {
   currentSubject = { id, name };
-  currentBatch = null;
-  currentChapter = null;
   showPage("batches");
-  showLibraryMarkup(
-    libraryHeader(name, "Choose a batch to continue learning.", "All subjects"),
-    () => renderLibraryHome()
-  );
+  showLibraryMarkup(libraryHeader(name, "Choose a batch to continue learning.", "All subjects", () => {
+    renderLibraryHome();
+  }));
   $("libraryItems").innerHTML = `<div class="library-empty">Loading batches...</div>`;
   try {
     const { data, error } = await db.from("batches")
@@ -129,11 +121,7 @@ async function openSubject(id, name) {
 }
 async function openBatch(id, name) {
   currentBatch = { id, name };
-  currentChapter = null;
-  showLibraryMarkup(
-    libraryHeader(name, "Select a chapter to view its lessons and PDFs.", currentSubject?.name || "All subjects"),
-    () => openSubject(currentSubject.id, currentSubject.name)
-  );
+  showLibraryMarkup(libraryHeader(name, "Select a chapter to view its lessons and PDFs.", currentSubject.name, () => openSubject(currentSubject.id, currentSubject.name)));
   $("libraryItems").innerHTML = `<div class="library-empty">Loading chapters...</div>`;
   try {
     const { data, error } = await db.from("chapters")
@@ -145,10 +133,7 @@ async function openBatch(id, name) {
 }
 async function openChapter(id, name) {
   currentChapter = { id, name };
-  showLibraryMarkup(
-    libraryHeader(name, "Choose a video lesson or PDF.", currentBatch?.name || "Back"),
-    () => openBatch(currentBatch.id, currentBatch.name)
-  );
+  showLibraryMarkup(libraryHeader(name, "Choose a video lesson or PDF.", currentBatch.name, () => openBatch(currentBatch.id, currentBatch.name)));
   $("libraryItems").innerHTML = `<div class="library-empty">Loading study materials...</div>`;
   try {
     const { data, error } = await db.from("materials")
@@ -160,6 +145,29 @@ async function openChapter(id, name) {
     window._materials = data;
   } catch (e) { console.error(e); showEmpty("Unable to load materials. Please try again."); }
 }
+
+// Convert common YouTube URL formats (watch, shorts, youtu.be) into an embeddable player URL.
+function getYouTubeEmbedUrl(rawUrl) {
+  try {
+    const parsed = new URL(rawUrl);
+    const host = parsed.hostname.replace(/^www\./, "").replace(/^m\./, "");
+    let videoId = "";
+    if (host === "youtu.be") {
+      videoId = parsed.pathname.split("/").filter(Boolean)[0] || "";
+    } else if (host === "youtube.com" || host === "youtube-nocookie.com") {
+      if (parsed.pathname === "/watch") videoId = parsed.searchParams.get("v") || "";
+      else {
+        const parts = parsed.pathname.split("/").filter(Boolean);
+        if (["shorts", "embed", "live"].includes(parts[0])) videoId = parts[1] || "";
+      }
+    }
+    if (!/^[a-zA-Z0-9_-]{11}$/.test(videoId)) return null;
+    return `https://www.youtube-nocookie.com/embed/${videoId}?rel=0`;
+  } catch (_) {
+    return null;
+  }
+}
+
 function openMaterial(id) {
   const m = (window._materials || []).find(x => x.id === id);
   if (!m) return;
@@ -169,16 +177,20 @@ function openMaterial(id) {
     alert("This item has been added, but its media link is not connected yet. Telegram streaming will be connected in the backend phase.");
     return;
   }
-  const viewer = m.material_type === "pdf"
-    ? `<iframe class="pdf-frame" src="${esc(url)}#toolbar=0&navpanes=0" title="${esc(m.title)}"></iframe>`
-    : `<video class="video-player" src="${esc(url)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture playsinline></video>`;
+  let viewer;
+  if (m.material_type === "pdf") {
+    viewer = `<iframe class="pdf-frame" src="${esc(url)}#toolbar=0&navpanes=0" title="${esc(m.title)}"></iframe>`;
+  } else {
+    const youtubeEmbed = getYouTubeEmbedUrl(url);
+    viewer = youtubeEmbed
+      ? `<iframe class="video-player youtube-player" src="${esc(youtubeEmbed)}" title="${esc(m.title)}" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" allowfullscreen></iframe>`
+      : `<video class="video-player" src="${esc(url)}" controls controlsList="nodownload noplaybackrate" disablePictureInPicture playsinline></video>`;
+  }
   showLibraryMarkup(`<div class="library-header">
-    <button class="back-btn" id="libraryBack" type="button">← Back to chapter</button>
+    <button class="back-btn" id="libraryBack">← Back to chapter</button>
     <div class="eyebrow">${m.material_type === "pdf" ? "PDF MATERIAL" : "VIDEO LESSON"}</div>
     <h2>${esc(m.title)}</h2><p>${esc(currentChapter?.name || "")}</p>
-  </div><div class="media-viewer">${viewer}</div>`,
-    () => openChapter(currentChapter.id, currentChapter.name)
-  );
+  </div><div class="media-viewer">${viewer}</div>`, () => openChapter(currentChapter.id, currentChapter.name));
 }
 document.addEventListener("click", event => {
   const pageButton = event.target.closest("[data-page]");
@@ -201,12 +213,19 @@ document.addEventListener("click", event => {
   const materialButton = event.target.closest("[data-material-id]");
   if (materialButton) openMaterial(materialButton.dataset.materialId);
 });
-if ($("subjectSearch")) {
-  $("subjectSearch").addEventListener("input", event => {
-    const q = event.target.value.trim().toLowerCase();
-    document.querySelectorAll("#allSubjects .subject-card").forEach(card => {
-      card.style.display = card.dataset.subjectName.toLowerCase().includes(q) ? "" : "none";
-    });
+$("subjectSearch").addEventListener("input", event => {
+  const q = event.target.value.trim().toLowerCase();
+  document.querySelectorAll("#allSubjects .subject-card").forEach(card => {
+    card.style.display = card.dataset.subjectName.toLowerCase().includes(q) ? "" : "none";
   });
-}
+});
+$("libraryView").addEventListener("click", event => {
+  const b = event.target.closest("[data-batch-id]");
+  if (b) return;
+  const c = event.target.closest("[data-chapter-id]");
+  if (c) return;
+  const m = event.target.closest("[data-material-id]");
+  if (m) return;
+});
+
 loadSubjects();
