@@ -1,68 +1,401 @@
 <!doctype html>
 <html lang="en">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>EDGE QUIZES</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
-:root{color-scheme:dark;--bg:#0b1220;--card:#141f33;--line:#293851;--text:#edf4ff;--muted:#9eafc8;--blue:#72aaff}
+:root{color-scheme:dark;--bg:#0b1220;--card:#141f33;--line:#293851;--text:#edf4ff;--muted:#9eafc8;--blue:#72aaff;--green:#3ecf8e;--red:#ff6b6b;--amber:#ffc857}
 *{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px system-ui,Arial,sans-serif}
-header{padding:20px 16px;background:#101b2d;border-bottom:1px solid var(--line)}header h1{font-size:20px;margin:0 0 5px}header p{margin:0;color:var(--muted);font-size:13px}
-main{max-width:900px;margin:auto;padding:16px}.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
-h2{font-size:17px;margin:0 0 14px}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
-label{display:block;color:var(--muted);font-size:12px;margin:10px 0 5px}input,select,textarea{width:100%;background:#0b1527;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:11px;font:inherit}
-textarea{min-height:75px;resize:vertical}.btn{border:0;border-radius:10px;padding:12px 16px;background:var(--blue);color:#071426;font-weight:700;margin-top:12px;cursor:pointer}.btn.secondary{background:#263b59;color:var(--text)}.btn:disabled{opacity:.5}
-small,.muted{color:var(--muted)}#status{white-space:pre-wrap;margin-top:10px;font-size:13px}.question{border-top:1px solid var(--line);padding:12px 0}.question:first-child{border:0}.qtitle{font-weight:650;margin-bottom:8px}.pill{display:inline-block;background:#203653;color:#bcd8ff;border-radius:20px;padding:4px 9px;font-size:11px}
-@media(max-width:600px){.row{grid-template-columns:1fr}main{padding:11px}}
+header{padding:16px;background:#101b2d;border-bottom:1px solid var(--line)}header h1{font-size:20px;margin:0 0 4px}header p{margin:0;color:var(--muted);font-size:13px}
+main{max-width:900px;margin:auto;padding:14px}[hidden]{display:none!important}
+.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:12px}
+h2{font-size:17px;margin:0 0 12px}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+label{display:block;color:var(--muted);font-size:12px;margin:10px 0 5px}
+input,select,textarea{width:100%;background:#0b1527;color:var(--text);border:1px solid var(--line);border-radius:9px;padding:11px;font:inherit}
+.btn{border:0;border-radius:10px;padding:12px 16px;background:var(--blue);color:#071426;font-weight:700;margin-top:10px;cursor:pointer;font:inherit;font-weight:700}
+.btn.secondary{background:#263b59;color:var(--text)}.btn.sm{padding:9px 12px;margin:6px 6px 0 0;font-size:13px}.btn:disabled{opacity:.5}
+small,.muted{color:var(--muted)}.sm{font-size:12px}.center{text-align:center}
+#status{white-space:pre-wrap;margin-top:10px;font-size:13px}
+.pill{display:inline-block;background:#203653;color:#bcd8ff;border-radius:20px;padding:3px 9px;font-size:11px;margin-right:4px}
+.pill.ok,.pill.correct{background:#12372b;color:var(--green)}.pill.wrong{background:#3b1d24;color:var(--red)}.pill.unanswered{background:#2f2b1a;color:var(--amber)}
+.tabs{display:flex;gap:6px;margin-bottom:12px}.tabs button{flex:1;padding:11px 6px;border:1px solid var(--line);background:var(--card);color:var(--muted);border-radius:10px;font:inherit;font-weight:600;cursor:pointer}
+.tabs button.on{background:var(--blue);color:#071426;border-color:var(--blue)}
+.qhead{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}.qhead b{font-size:16px}
+.stats{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:14px 0}.stats div{background:#0f1a2d;border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center}
+.stats b{display:block;font-size:16px}.stats span{font-size:11px;color:var(--muted)}.stats .g b{color:var(--green)}.stats .r b{color:var(--red)}
+ul.rules{margin:0 0 6px;padding-left:18px;color:var(--muted);line-height:1.6}
+.bar{position:sticky;top:0;z-index:5;background:#101b2d;border:1px solid var(--line);border-radius:12px;padding:10px 12px;margin-bottom:12px}
+.barrow{display:flex;justify-content:space-between;align-items:center;gap:8px;font-size:13px;margin-bottom:6px}.barrow:last-of-type{margin-bottom:8px}
+.timer{font-weight:700;font-variant-numeric:tabular-nums}.timer.low{color:var(--red)}
+.prog{height:4px;background:#22334f;border-radius:4px;overflow:hidden}.prog i{display:block;height:100%;background:var(--blue)}
+.chip{background:#263b59;color:var(--text);border:0;border-radius:8px;padding:5px 10px;font:inherit;font-size:12px;cursor:pointer}
+.qtext{font-size:17px;line-height:1.5;font-weight:600;margin:10px 0;white-space:pre-wrap}
+img.qimg{max-width:100%;border-radius:10px;margin:6px 0;display:block}img.oimg{max-width:160px;border-radius:8px;display:block;margin-top:6px}
+.opt{display:flex;gap:10px;align-items:flex-start;width:100%;text-align:left;background:#0f1a2d;color:var(--text);border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;font:inherit;cursor:pointer}
+.opt.sel{border-color:var(--blue);background:#17294a}.k{flex:none;width:26px;height:26px;border-radius:50%;background:#22334f;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:700}
+.opt.sel .k{background:var(--blue);color:#071426}
+.nav{display:flex;gap:8px;flex-wrap:wrap}.nav .btn{margin-top:0;flex:1;min-width:90px}
+.sheet{position:fixed;inset:0;background:rgba(5,10,20,.78);z-index:20;display:flex;align-items:flex-end}
+.sheet>div{background:var(--card);width:100%;max-height:75vh;overflow:auto;border-radius:16px 16px 0 0;padding:16px;padding-bottom:calc(16px + env(safe-area-inset-bottom))}
+.grid{display:grid;grid-template-columns:repeat(6,1fr);gap:8px;margin:10px 0}
+.grid button{padding:10px 0;border-radius:8px;border:1px solid var(--line);background:#0f1a2d;color:var(--text);font:inherit;cursor:pointer}
+.grid button.done{background:#17294a;border-color:var(--blue)}.grid button.now{outline:2px solid var(--amber)}
+.big{font-size:44px;font-weight:800;margin:6px 0}.big small{font-size:18px;font-weight:600}
+.rv{border-left:4px solid var(--line)}.rv.correct{border-left-color:var(--green)}.rv.wrong{border-left-color:var(--red)}.rv.unanswered{border-left-color:var(--amber)}
+.rvh{display:flex;gap:8px;align-items:center}.rvh .muted{margin-left:auto}
+.ro{display:flex;gap:10px;align-items:flex-start;padding:9px 10px;border-radius:9px;margin-top:6px;background:#0f1a2d;border:1px solid transparent}
+.ro.right{border-color:var(--green);background:#12372b}.ro.wrong{border-color:var(--red);background:#3b1d24}
+.exp{margin-top:10px;padding:10px;border-radius:9px;background:#1a2438;color:#d5e2f7;line-height:1.55;white-space:pre-wrap}
+table{width:100%;border-collapse:collapse}td,th{padding:9px 6px;border-bottom:1px solid var(--line);text-align:left;font-size:14px}th{color:var(--muted);font-weight:600;font-size:12px}tr.me td{background:#17294a}
+.question{border-top:1px solid var(--line);padding:12px 0}.question:first-child{border:0}.qtitle{font-weight:650;margin-bottom:8px}
+@media(max-width:600px){.row{grid-template-columns:1fr}main{padding:10px}.grid{grid-template-columns:repeat(5,1fr)}}
 </style></head>
 <body>
-<header><h1>EDGE QUIZES</h1><p>Create quizzes in Telegram Mini App • Excel import supported</p></header>
+<header><h1>EDGE QUIZES</h1><p id="who">Checking Telegram…</p></header>
 <main>
-<div class="card"><span class="pill" id="who">Checking Telegram…</span><p class="muted">Quiz creation is available only when opened inside Telegram. Your Telegram identity is verified by the backend.</p></div>
-<section class="card">
-<h2>1. Quiz details</h2>
-<label>Quiz title *</label><input id="title" placeholder="e.g. SSC CGL Mock Test 01">
-<div class="row">
-<div><label>Total duration (minutes)</label><input id="duration" type="number" min="0" value="60"></div>
-<div><label>Marks per question</label><input id="marks" type="number" step="0.25" value="2"></div>
-<div><label>Negative marks</label><input id="negative" type="number" step="0.25" value="0.5"></div>
-<div><label>Result visibility</label><select id="results"><option value="true">Show results</option><option value="false">Hide results</option></select></div>
+
+<div id="v-home" class="view">
+  <nav class="tabs">
+    <button data-tab="quizzes" class="on">Quizzes</button>
+    <button data-tab="mine">My quizzes</button>
+    <button data-tab="create">Create</button>
+  </nav>
+  <section id="t-quizzes"></section>
+  <section id="t-mine" hidden></section>
+  <section id="t-create" hidden>
+    <section class="card">
+      <h2>1. Quiz details</h2>
+      <label>Quiz title *</label><input id="title" placeholder="e.g. SSC CGL Mock Test 01">
+      <div class="row">
+        <div><label>Total duration (minutes, 0 = no overall timer)</label><input id="duration" type="number" min="0" value="60"></div>
+        <div><label>Marks per question</label><input id="marks" type="number" step="0.25" value="2"></div>
+        <div><label>Negative marks</label><input id="negative" type="number" step="0.25" value="0.5"></div>
+        <div><label>Result visibility</label><select id="results"><option value="true">Show results</option><option value="false">Hide results</option></select></div>
+      </div>
+      <div class="row"><label><input id="shuffleQ" type="checkbox" style="width:auto"> Shuffle questions</label><label><input id="shuffleO" type="checkbox" style="width:auto"> Shuffle options</label></div>
+    </section>
+    <section class="card">
+      <h2>2. Import questions from Excel</h2>
+      <p class="muted">One question per row, all sheets are read. Required headers: Question (English), Option A, Option B, Option C, Option D, Correct Answer. Optional: Question (Hindi), explanations, image URLs, Subject, Chapter, Difficulty, Marks, Negative Marks, Time Limit (Seconds).</p>
+      <input id="file" type="file" accept=".xlsx,.xls,.csv">
+      <button class="btn secondary" id="sample">Download sample Excel template</button>
+      <div id="importStatus" class="muted"></div>
+    </section>
+    <section class="card">
+      <h2>3. Questions <span class="pill" id="count">0 loaded</span></h2>
+      <div id="preview" class="muted">Import an Excel file to preview questions here.</div>
+      <button class="btn" id="create">Create quiz</button>
+      <div id="status"></div>
+    </section>
+    <section class="card" id="result" hidden>
+      <h2>Quiz created</h2><p id="quizInfo"></p>
+      <p class="muted">It is saved as a draft. Publish it so learners can see and attempt it.</p>
+      <button class="btn" id="publishNow">Publish now</button>
+    </section>
+  </section>
 </div>
-<div class="row"><label><input id="shuffleQ" type="checkbox" style="width:auto"> Shuffle questions</label><label><input id="shuffleO" type="checkbox" style="width:auto"> Shuffle options</label></div>
-</section>
-<section class="card">
-<h2>2. Import questions from Excel</h2>
-<p class="muted">One question per row. Required headers: Question (English), Option A, Option B, Option C, Option D, Correct Answer. Optional: Question (Hindi), explanations, image URLs, Subject, Chapter, Difficulty, Marks, Negative Marks, Time Limit (Seconds).</p>
-<input id="file" type="file" accept=".xlsx,.xls,.csv">
-<button class="btn secondary" id="sample">Download sample Excel template</button>
-<div id="importStatus" class="muted"></div>
-</section>
-<section class="card">
-<h2>3. Questions <span class="pill" id="count">0 loaded</span></h2>
-<div id="preview" class="muted">Import an Excel file to preview questions here.</div>
-<button class="btn" id="create">Create quiz</button>
-<div id="status"></div>
-</section>
-<section class="card" id="result" hidden><h2>Quiz created</h2><p id="quizInfo"></p><p class="muted">The Mini App quiz is saved. Private bot and group delivery links will be enabled in the next backend setup stage.</p></section>
+
+<div id="v-intro" class="view" hidden></div>
+<div id="v-attempt" class="view" hidden></div>
+<div id="v-result" class="view" hidden></div>
+<div id="v-lb" class="view" hidden></div>
 </main>
+<div id="palette" class="sheet" hidden></div>
+
 <script>
+const API='https://zsrybfrnvxzdszxcovxi.supabase.co/functions/v1/quiz-api';
+const APIKEY='sb_publishable_zs76rYXV78qbCFy4E81JXA_bOMJkQEz';
 const tg=window.Telegram?.WebApp; tg?.ready(); tg?.expand();
-const initData=tg?.initData||"";
+const initData=tg?.initData||'';
 const user=tg?.initDataUnsafe?.user;
-document.getElementById('who').textContent=user?`Telegram: ${user.first_name||'Learner'} (${user.id})`:'Open this page inside Telegram to continue';
-let questions=[];
-const aliases={
-"question (english)":"question_en","question":"question_en","question (hindi)":"question_hi","option a":"option_a","option b":"option_b","option c":"option_c","option d":"option_d","correct answer":"correct_answer","explanation (english)":"explanation_en","explanation english":"explanation_en","explanation (hindi)":"explanation_hi","explanation hindi":"explanation_hi","question image url":"question_image_url","option a image url":"option_a_image_url","option b image url":"option_b_image_url","option c image url":"option_c_image_url","option d image url":"option_d_image_url","subject":"subject","chapter":"chapter","difficulty":"difficulty","marks":"marks","negative marks":"negative_marks","time limit (seconds)":"time_limit_seconds"
+const startParam=(tg?.initDataUnsafe?.start_param||'').replace(/^quiz_/i,'');
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const safeUrl=u=>/^https?:\/\//i.test(u||'')?u:'';
+const img=(u,c='qimg')=>safeUrl(u)?`<img class="${c}" src="${esc(safeUrl(u))}" alt="" loading="lazy">`:'';
+const fmtTime=s=>{s=Math.max(0,Math.round(s||0));return Math.floor(s/60)+':'+String(s%60).padStart(2,'0')};
+const fmtNum=n=>Number(n).toFixed(2).replace(/\.?0+$/,'');
+const notify=m=>tg?.showAlert?tg.showAlert(m):alert(m);
+const ask=m=>new Promise(res=>{if(tg?.showConfirm)tg.showConfirm(m,res);else res(confirm(m))});
+const LET=['A','B','C','D'];
+let lang='en', curView='home', curTab='quizzes', cur={}, quizMap={};
+
+$('who').textContent=user?`Telegram: ${user.first_name||'Learner'}`:'Open this page inside Telegram to continue';
+
+async function api(action,data={}){
+  const r=await fetch(API,{method:'POST',headers:{'Content-Type':'application/json',apikey:APIKEY},body:JSON.stringify({action,initData,...data})});
+  const j=await r.json().catch(()=>({}));
+  if(!r.ok)throw new Error(j.error||'Request failed');
+  return j;
+}
+function show(v){curView=v;document.querySelectorAll('.view').forEach(x=>x.hidden=x.id!=='v-'+v);$('palette').hidden=true;window.scrollTo(0,0)}
+
+/* ---------- home: lists ---------- */
+function tab(t){
+  curTab=t;show('home');
+  document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===t));
+  ['quizzes','mine','create'].forEach(n=>$('t-'+n).hidden=n!==t);
+  if(t==='quizzes')loadList('quizzes','list');
+  if(t==='mine')loadList('mine','mine');
+}
+async function loadList(el,action){
+  const box=$('t-'+el);
+  if(!initData){box.innerHTML='<div class="card">Open this page inside Telegram from @EdgeQuiz_bot to continue.</div>';return}
+  box.innerHTML='<div class="card muted">Loading…</div>';
+  try{
+    const d=await api(action);
+    box.innerHTML=d.quizzes.length?d.quizzes.map(q=>card(q,el==='mine')).join(''):
+      `<div class="card muted">${el==='mine'?'You have not created any quiz yet. Use the Create tab.':'No published quizzes yet.'}</div>`;
+  }catch(e){box.innerHTML=`<div class="card">Could not load quizzes: ${esc(e.message)}</div>`}
+}
+function card(q,mine){
+  quizMap[q.id]=q;
+  const dur=q.duration_seconds>0?Math.round(q.duration_seconds/60)+' min':'No overall timer';
+  const id=esc(q.id);
+  return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':'Draft'}</span>`:''}</div>
+  <p class="muted">${q.question_count} questions · ${dur}${q.best_score!=null?` · Best score ${fmtNum(q.best_score)}`:''}</p>
+  <button class="btn sm" data-act="intro" data-id="${id}">${q.attempts?'Retake':'Start'}</button>
+  ${q.last_attempt_id?`<button class="btn sm secondary" data-act="last" data-att="${esc(q.last_attempt_id)}">Last result</button>`:''}
+  <button class="btn sm secondary" data-act="lb" data-id="${id}">Leaderboard</button>
+  ${mine&&q.can_manage?`<button class="btn sm secondary" data-act="pub" data-id="${id}" data-pub="${q.is_published?0:1}">${q.is_published?'Unpublish':'Publish'}</button>
+  <button class="btn sm secondary" data-act="copy" data-code="${esc(q.code)}">Code: ${esc(q.code)}</button>`:''}</div>`;
+}
+
+/* ---------- intro ---------- */
+function showIntro(q){
+  cur={quiz:q};
+  const dur=q.duration_seconds>0?Math.round(q.duration_seconds/60)+' min':'No limit';
+  $('v-intro').innerHTML=`<div class="card"><h2>${esc(q.title)}</h2>
+  <div class="stats"><div><b>${q.question_count}</b><span>Questions</span></div><div><b>${dur}</b><span>Time</span></div>
+  <div><b>+${fmtNum(q.marks_per_question)} / −${fmtNum(q.negative_marks)}</b><span>Marking</span></div></div>
+  <ul class="rules"><li>Each question has one correct answer. Tap an option again to clear it.</li>
+  <li>Unanswered questions score 0. Marks per question can vary.</li>
+  <li>Answers are saved as you go. If you leave, you can resume the same attempt.</li>
+  ${q.duration_seconds>0?'<li>The quiz submits automatically when time ends.</li>':'<li>Some quizzes use a time limit per question and move on automatically.</li>'}
+  <li>You can retake the quiz. Your best attempt counts on the leaderboard.</li></ul>
+  <button class="btn" id="goBtn" data-act="go">Start quiz</button>
+  <button class="btn secondary" data-act="home">Back</button></div>`;
+  show('intro');
+}
+async function startQuiz(){
+  const b=$('goBtn');b.disabled=true;b.textContent='Starting…';
+  try{begin(await api('start',{quiz_id:cur.quiz.id}))}
+  catch(e){notify(e.message);b.disabled=false;b.textContent='Start quiz'}
+}
+
+/* ---------- attempt ---------- */
+function begin(d){
+  Object.assign(cur,{att:d.attempt_id,title:d.title,qs:d.questions,ans:d.answers||{},mode:d.mode,idx:0,busy:false,done:false});
+  cur.endAt=d.remaining_seconds==null?null:Date.now()+d.remaining_seconds*1000;
+  if(cur.mode==='perq'){const i=cur.qs.findIndex(q=>!cur.ans[q.id]);cur.idx=i<0?0:i}
+  clearInterval(cur.timer);enterQ();show('attempt');
+  cur.timer=setInterval(tick,500);tick();
+}
+function enterQ(){
+  const q=cur.qs[cur.idx];
+  cur.qEnd=(cur.mode==='perq'&&q.time_limit_seconds)?Date.now()+q.time_limit_seconds*1000:null;
+  renderQ();
+}
+function renderQ(){
+  const q=cur.qs[cur.idx],sel=cur.ans[q.id],total=cur.qs.length,answered=Object.keys(cur.ans).length;
+  const text=(lang==='hi'&&q.question_hi)?q.question_hi:q.question_en;
+  const last=cur.idx===total-1,perq=cur.mode==='perq';
+  $('v-attempt').innerHTML=`<div class="bar">
+  <div class="barrow"><b>${esc(cur.title)}</b><button class="chip" data-act="lang">${lang==='en'?'हिंदी':'English'}</button></div>
+  <div class="barrow"><span>Question ${cur.idx+1} of ${total} · ${answered} answered</span><span id="timer" class="timer"></span></div>
+  <div class="prog"><i style="width:${(cur.idx+1)/total*100}%"></i></div></div>
+  <div class="card">
+  <div>${q.subject?`<span class="pill">${esc(q.subject)}</span>`:''}${q.chapter?`<span class="pill">${esc(q.chapter)}</span>`:''}${q.difficulty?`<span class="pill">${esc(q.difficulty)}</span>`:''}<span class="pill">+${fmtNum(q.marks)} / −${fmtNum(q.negative)}</span></div>
+  <div class="qtext">${esc(text)}</div>${img(q.question_image_url)}
+  ${q.options.map((o,i)=>`<button class="opt ${sel===o.key?'sel':''}" data-act="pick" data-key="${o.key}"><span class="k">${LET[i]}</span><span>${esc(o.text)}${img(o.image,'oimg')}</span></button>`).join('')}
+  </div>
+  <div class="nav">
+  ${perq?'':`<button class="btn secondary" data-act="prev" ${cur.idx===0?'disabled':''}>Previous</button><button class="btn secondary" data-act="palette">Questions</button>`}
+  ${perq?(last?'<button class="btn" data-act="submit">Finish</button>':'<button class="btn" data-act="next">Next</button>'):(last?'':'<button class="btn" data-act="next">Next</button>')}
+  </div>
+  ${perq?'':'<div class="nav" style="margin-top:8px"><button class="btn secondary" data-act="submit">Submit quiz</button></div>'}`;
+  tick();
+}
+function tick(){
+  if(!cur.att||cur.done||cur.busy)return;
+  let left=null;
+  if(cur.mode==='overall')left=Math.ceil((cur.endAt-Date.now())/1000);
+  else if(cur.mode==='perq'&&cur.qEnd)left=Math.ceil((cur.qEnd-Date.now())/1000);
+  const t=$('timer');
+  if(t&&left!==null){t.textContent='⏱ '+fmtTime(left);t.classList.toggle('low',left<=30)}
+  if(left!==null&&left<=0){cur.mode==='overall'?submit(true):advance()}
+}
+function advance(){if(cur.idx<cur.qs.length-1){cur.idx++;enterQ()}else submit(true)}
+function pick(key){
+  const q=cur.qs[cur.idx];
+  if(cur.ans[q.id]===key){delete cur.ans[q.id];key=null}else cur.ans[q.id]=key;
+  renderQ();
+  api('answer',{attempt_id:cur.att,question_id:q.id,selected:key}).then(r=>{if(r.expired&&!cur.done)submit(true)}).catch(()=>{});
+}
+function openPalette(){
+  $('palette').innerHTML=`<div><h2>Questions</h2><p class="muted sm">Highlighted = answered. Outlined = current.</p>
+  <div class="grid">${cur.qs.map((q,i)=>`<button data-act="goto" data-i="${i}" class="${cur.ans[q.id]?'done':''} ${i===cur.idx?'now':''}">${i+1}</button>`).join('')}</div>
+  <button class="btn secondary" data-act="closepal" style="width:100%">Close</button></div>`;
+  $('palette').hidden=false;
+}
+async function submit(auto){
+  if(cur.busy||cur.done)return;
+  if(!auto){
+    const un=cur.qs.length-Object.keys(cur.ans).length;
+    if(!await ask(un?`${un} question(s) are unanswered. Submit now?`:'Submit your answers?'))return;
+    if(cur.busy||cur.done)return;
+  }
+  cur.busy=true;clearInterval(cur.timer);$('palette').hidden=true;
+  $('v-attempt').innerHTML='<div class="card center">Submitting your answers…</div>';
+  try{const r=await api('submit',{attempt_id:cur.att,answers:cur.ans});cur.done=true;renderResult(r)}
+  catch(e){
+    cur.busy=false;
+    $('v-attempt').innerHTML=`<div class="card center"><h2>Could not submit</h2><p class="muted">${esc(e.message)}</p><button class="btn" data-act="retry">Try again</button></div>`;
+  }
+}
+
+/* ---------- result + review ---------- */
+function renderResult(r){
+  cur.res=r;cur.shown=0;const el=$('v-result');
+  if(r.hidden){
+    el.innerHTML=`<div class="card center"><h2>Submitted ✓</h2><p class="muted">The quiz creator has hidden results for this quiz.</p><button class="btn" data-act="home">Back to quizzes</button></div>`;
+    show('result');return;
+  }
+  el.innerHTML=`<div class="card center"><div class="muted">${esc(r.title)}</div>
+  <div class="big">${fmtNum(r.score)}<small> / ${fmtNum(r.total_marks)}</small></div>
+  <p class="muted">${r.rank?`Rank #${r.rank} of ${r.participants} · `:''}Time taken ${fmtTime(r.time_taken_seconds)}</p>
+  <div class="stats"><div class="g"><b>${r.correct}</b><span>Correct</span></div><div class="r"><b>${r.wrong}</b><span>Wrong</span></div><div><b>${r.unanswered}</b><span>Unanswered</span></div></div>
+  <button class="btn" data-act="lb" data-id="${esc(r.quiz_id)}">Leaderboard</button>
+  <button class="btn secondary" data-act="home">Back to quizzes</button></div>
+  <div class="barrow" style="padding:0 4px"><b>Review answers</b><button class="chip" data-act="lang">${lang==='en'?'हिंदी':'English'}</button></div>
+  <div id="review"></div><div id="more" class="center"></div>`;
+  show('result');moreReview();
+}
+function reviewItem(x){
+  const text=(lang==='hi'&&x.question_hi)?x.question_hi:x.question_en;
+  const ex=(lang==='hi'&&x.explanation_hi)?x.explanation_hi:x.explanation_en;
+  const label={correct:'Correct',wrong:'Wrong',unanswered:'Skipped'}[x.status];
+  return `<div class="card rv ${x.status}"><div class="rvh"><b>Q${x.n}</b><span class="pill ${x.status}">${label}</span><span class="muted">${x.marks>0?'+':''}${fmtNum(x.marks)}</span></div>
+  <div class="qtext">${esc(text)}</div>${img(x.question_image_url)}
+  ${x.options.map((o,i)=>{const right=o.key===x.correct,bad=o.key===x.selected&&!right;
+    return `<div class="ro ${right?'right':''} ${bad?'wrong':''}"><span class="k">${LET[i]}</span><span>${esc(o.text)}${img(o.image,'oimg')}${right?' ✓':''}${bad?' ✗ your answer':''}</span></div>`}).join('')}
+  ${ex?`<div class="exp">💡 ${esc(ex)}</div>`:''}</div>`;
+}
+function moreReview(){
+  const rv=cur.res.review,n=cur.shown;
+  $('review').insertAdjacentHTML('beforeend',rv.slice(n,n+20).map(reviewItem).join(''));
+  cur.shown=Math.min(rv.length,n+20);
+  $('more').innerHTML=cur.shown<rv.length?`<button class="btn secondary" data-act="more">Show more (${rv.length-cur.shown} left)</button>`:'';
+}
+function rerenderReview(){$('review').innerHTML='';const s=cur.shown;cur.shown=0;while(cur.shown<s)moreReview()}
+
+/* ---------- leaderboard ---------- */
+async function showLb(id){
+  $('v-lb').innerHTML='<div class="card muted">Loading leaderboard…</div>';show('lb');
+  try{
+    const d=await api('leaderboard',{quiz_id:id});
+    $('v-lb').innerHTML=`<div class="card"><h2>🏆 ${esc(d.title)}</h2>${d.hidden?'<p class="muted">The creator has hidden results and the leaderboard for this quiz.</p>':
+      d.top.length?`<p class="muted">${d.participants} learner(s)${d.my_rank?` · You are #${d.my_rank}`:''}. Best attempt per learner.</p>
+      <table><tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>${d.top.map(r=>`<tr class="${r.me?'me':''}"><td>${r.rank}</td><td>${esc(r.name)}</td><td>${fmtNum(r.score)}</td><td>${fmtTime(r.time_taken_seconds)}</td></tr>`).join('')}</table>`:
+      '<p class="muted">No submitted attempts yet. Be the first!</p>'}
+    <button class="btn secondary" data-act="home">Back</button></div>`;
+  }catch(e){$('v-lb').innerHTML=`<div class="card">${esc(e.message)}<br><button class="btn secondary" data-act="home">Back</button></div>`}
+}
+
+/* ---------- clicks ---------- */
+document.addEventListener('click',async e=>{
+  const t=e.target.closest('[data-tab],[data-act]');if(!t)return;
+  if(t.dataset.tab){tab(t.dataset.tab);return}
+  const d=t.dataset;
+  switch(d.act){
+    case'intro':showIntro(quizMap[d.id]);break;
+    case'go':startQuiz();break;
+    case'home':cur.timer&&clearInterval(cur.timer);tab(curTab);break;
+    case'lb':showLb(d.id);break;
+    case'last':try{cur={};renderResult(await api('result',{attempt_id:d.att}))}catch(err){notify(err.message)}break;
+    case'pub':try{await api('publish',{quiz_id:d.id,publish:d.pub==='1'});loadList('mine','mine')}catch(err){notify(err.message)}break;
+    case'copy':navigator.clipboard?.writeText(d.code).then(()=>notify('Quiz code copied: '+d.code)).catch(()=>notify('Quiz code: '+d.code));break;
+    case'lang':lang=lang==='en'?'hi':'en';if(curView==='attempt'&&cur.qs&&!cur.busy)renderQ();else if(curView==='result'&&cur.res&&!cur.res.hidden)renderResult2();break;
+    case'pick':pick(d.key);break;
+    case'prev':if(cur.idx>0){cur.idx--;enterQ()}break;
+    case'next':if(cur.idx<cur.qs.length-1){cur.idx++;enterQ()}break;
+    case'palette':openPalette();break;
+    case'goto':cur.idx=+d.i;$('palette').hidden=true;enterQ();break;
+    case'closepal':$('palette').hidden=true;break;
+    case'submit':submit(false);break;
+    case'retry':submit(true);break;
+    case'more':moreReview();break;
+  }
+});
+function renderResult2(){const s=cur.shown;renderResult(cur.res);while(cur.shown<s)moreReview()}
+
+/* ---------- create quiz (Excel import) ---------- */
+let questions=[],lastCreated=null;
+const aliases={"question (english)":"question_en","question":"question_en","question (hindi)":"question_hi","option a":"option_a","option b":"option_b","option c":"option_c","option d":"option_d","correct answer":"correct_answer","explanation (english)":"explanation_en","explanation english":"explanation_en","explanation (hindi)":"explanation_hi","explanation hindi":"explanation_hi","question image url":"question_image_url","option a image url":"option_a_image_url","option b image url":"option_b_image_url","option c image url":"option_c_image_url","option d image url":"option_d_image_url","subject":"subject","chapter":"chapter","difficulty":"difficulty","marks":"marks","negative marks":"negative_marks","time limit (seconds)":"time_limit_seconds"};
+const hasVal=v=>v!==undefined&&v!==null&&String(v).trim()!=='';
+const numOr=(v,d)=>hasVal(v)&&Number.isFinite(Number(v))?Number(v):d; // keeps an explicit 0
+function normalizeRow(r){
+  const o={};for(const[k,v]of Object.entries(r)){const key=String(k).trim().toLowerCase();if(aliases[key])o[aliases[key]]=v}
+  const s=k=>String(o[k]??'').trim();
+  return{question_en:s('question_en'),question_hi:s('question_hi'),option_a:s('option_a'),option_b:s('option_b'),option_c:s('option_c'),option_d:s('option_d'),
+  correct_answer:s('correct_answer').toUpperCase(),explanation_en:s('explanation_en'),explanation_hi:s('explanation_hi'),
+  question_image_url:s('question_image_url'),option_a_image_url:s('option_a_image_url'),option_b_image_url:s('option_b_image_url'),option_c_image_url:s('option_c_image_url'),option_d_image_url:s('option_d_image_url'),
+  subject:s('subject'),chapter:s('chapter'),difficulty:s('difficulty'),
+  marks:numOr(o.marks,numOr($('marks').value,1)),negative_marks:numOr(o.negative_marks,numOr($('negative').value,0)),
+  time_limit_seconds:hasVal(o.time_limit_seconds)?Number(o.time_limit_seconds):null};
+}
+const isBad=q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer);
+$('file').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{
+    const wb=XLSX.read(await f.arrayBuffer());let rows=[];
+    for(const name of wb.SheetNames)rows.push(...XLSX.utils.sheet_to_json(wb.Sheets[name],{defval:''}));
+    questions=rows.map(normalizeRow).filter(q=>q.question_en);
+    $('importStatus').textContent=`Loaded ${questions.length} questions from ${wb.SheetNames.length} sheet(s). ${questions.filter(isBad).length} rows need correction.`;
+    renderPreview();
+  }catch(err){$('importStatus').textContent='Could not read file: '+err.message}
+});
+function renderPreview(){
+  $('count').textContent=questions.length+' loaded';
+  $('preview').innerHTML=questions.length?questions.slice(0,8).map((q,i)=>`<div class="question"><div class="qtitle">${i+1}. ${esc(q.question_en)}</div><small>A. ${esc(q.option_a)} · B. ${esc(q.option_b)} · C. ${esc(q.option_c)} · D. ${esc(q.option_d)} · Answer: ${esc(q.correct_answer)}</small></div>`).join('')+(questions.length>8?`<p class="muted">And ${questions.length-8} more…</p>`:''):'No valid questions loaded.';
+}
+$('sample').onclick=()=>{
+  const sample=[{"Question (English)":"What is 2 + 2?","Question (Hindi)":"2 + 2 कितना है?","Option A":"3","Option B":"4","Option C":"5","Option D":"6","Correct Answer":"B","Explanation (English)":"Two plus two equals four.","Subject":"Maths","Chapter":"Arithmetic","Difficulty":"Easy","Marks":2,"Negative Marks":0.5}];
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(sample),'Questions');XLSX.writeFile(wb,'EDGE_QUIZES_Template.xlsx');
 };
-function normalizeRow(r){let o={};for(const [k,v] of Object.entries(r)){let key=String(k).trim().toLowerCase();if(aliases[key])o[aliases[key]]=v}
-return {question_en:String(o.question_en||'').trim(),question_hi:String(o.question_hi||'').trim(),option_a:String(o.option_a||'').trim(),option_b:String(o.option_b||'').trim(),option_c:String(o.option_c||'').trim(),option_d:String(o.option_d||'').trim(),correct_answer:String(o.correct_answer||'').trim().toUpperCase(),explanation_en:String(o.explanation_en||''),explanation_hi:String(o.explanation_hi||''),question_image_url:String(o.question_image_url||''),option_a_image_url:String(o.option_a_image_url||''),option_b_image_url:String(o.option_b_image_url||''),option_c_image_url:String(o.option_c_image_url||''),option_d_image_url:String(o.option_d_image_url||''),subject:String(o.subject||''),chapter:String(o.chapter||''),difficulty:String(o.difficulty||''),marks:Number(o.marks||document.getElementById('marks').value||1),negative_marks:Number(o.negative_marks||document.getElementById('negative').value||0),time_limit_seconds:o.time_limit_seconds?Number(o.time_limit_seconds):null};}
-document.getElementById('file').addEventListener('change',async e=>{const f=e.target.files[0];if(!f)return;try{const data=await f.arrayBuffer();const wb=XLSX.read(data);let rows=[];for(const name of wb.SheetNames){rows.push(...XLSX.utils.sheet_to_json(wb.Sheets[name],{defval:''}))}questions=rows.map(normalizeRow).filter(q=>q.question_en);const invalid=questions.filter(q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer));document.getElementById('importStatus').textContent=`Loaded ${questions.length} questions from ${wb.SheetNames.length} sheet(s). ${invalid.length} rows need correction.`;render();}catch(err){document.getElementById('importStatus').textContent='Could not read file: '+err.message}});
-function render(){document.getElementById('count').textContent=questions.length+' loaded';document.getElementById('preview').innerHTML=questions.length?questions.slice(0,8).map((q,i)=>`<div class="question"><div class="qtitle">${i+1}. ${escapeHtml(q.question_en)}</div><small>A. ${escapeHtml(q.option_a)} · B. ${escapeHtml(q.option_b)} · C. ${escapeHtml(q.option_c)} · D. ${escapeHtml(q.option_d)} · Answer: ${q.correct_answer}</small></div>`).join('')+(questions.length>8?`<p class="muted">And ${questions.length-8} more…</p>`:''):'No valid questions loaded.'}
-function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
-document.getElementById('sample').onclick=()=>{const sample=[{"Question (English)":"What is 2 + 2?","Question (Hindi)":"2 + 2 कितना है?","Option A":"3","Option B":"4","Option C":"5","Option D":"6","Correct Answer":"B","Explanation (English)":"Two plus two equals four.","Subject":"Maths","Chapter":"Arithmetic","Difficulty":"Easy","Marks":2,"Negative Marks":0.5}];const ws=XLSX.utils.json_to_sheet(sample);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Questions');XLSX.writeFile(wb,'SUCCESS_OFFICAL_Quiz_Template.xlsx')};
-document.getElementById('create').onclick=async()=>{const status=document.getElementById('status');if(!initData){status.textContent='Please open this Mini App from your Telegram bot first.';return}if(!document.getElementById('title').value.trim()){status.textContent='Enter a quiz title.';return}if(!questions.length){status.textContent='Import an Excel file with at least one question.';return}const bad=questions.find(q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer));if(bad){status.textContent='Some questions have missing options or an invalid Correct Answer. Use A, B, C or D.';return}
-const payload={initData,quiz:{title:document.getElementById('title').value.trim(),duration_seconds:Number(document.getElementById('duration').value||0)*60,marks_per_question:Number(document.getElementById('marks').value||1),negative_marks:Number(document.getElementById('negative').value||0),shuffle_questions:document.getElementById('shuffleQ').checked,shuffle_options:document.getElementById('shuffleO').checked,show_results:document.getElementById('results').value==='true'},questions};
-const btn=document.getElementById('create');btn.disabled=true;status.textContent='Creating quiz…';try{const r=await fetch('https://zsrybfrnvxzdszxcovxi.supabase.co/functions/v1/quiz-api',{method:'POST',headers:{'Content-Type':'application/json','apikey':'sb_publishable_zs76rYXV78qbCFy4E81JXA_bOMJkQEz'},body:JSON.stringify(payload)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');document.getElementById('result').hidden=false;document.getElementById('quizInfo').textContent=`${j.title} • ${j.question_count} questions • Quiz code: ${j.quiz_code}`;status.textContent='Quiz saved successfully.';}catch(e){status.textContent='Error: '+e.message+'\nCheck the Edge Function deployment and app configuration.'}finally{btn.disabled=false}};
+$('create').onclick=async()=>{
+  const status=$('status');
+  if(!initData){status.textContent='Please open this Mini App from your Telegram bot first.';return}
+  if(!$('title').value.trim()){status.textContent='Enter a quiz title.';return}
+  if(!questions.length){status.textContent='Import an Excel file with at least one question.';return}
+  if(questions.find(isBad)){status.textContent='Some questions have missing options or an invalid Correct Answer. Use A, B, C or D.';return}
+  const quiz={title:$('title').value.trim(),duration_seconds:Number(numOr($('duration').value,0))*60,marks_per_question:numOr($('marks').value,1),negative_marks:numOr($('negative').value,0),
+    shuffle_questions:$('shuffleQ').checked,shuffle_options:$('shuffleO').checked,show_results:$('results').value==='true'};
+  const btn=$('create');btn.disabled=true;status.textContent='Creating quiz…';
+  try{
+    const j=await api('create',{quiz,questions});
+    lastCreated=j;$('result').hidden=false;$('publishNow').disabled=false;$('publishNow').textContent='Publish now';
+    $('quizInfo').textContent=`${j.title} • ${j.question_count} questions • Quiz code: ${j.quiz_code}`;
+    status.textContent='Quiz saved successfully.';
+  }catch(e){status.textContent='Error: '+e.message+'\nCheck the Edge Function deployment and app configuration.'}
+  finally{btn.disabled=false}
+};
+$('publishNow').onclick=async()=>{
+  if(!lastCreated)return;const b=$('publishNow');b.disabled=true;
+  try{await api('publish',{quiz_id:lastCreated.id,publish:true});b.textContent='Published ✓'}
+  catch(e){notify(e.message);b.disabled=false}
+};
+
+/* ---------- start ---------- */
+(async()=>{
+  let deep=null;
+  if(initData&&startParam){ // opened from a quiz link: go straight to its instructions
+    try{deep=(await api('list',{code:startParam})).quizzes[0]||null}catch(e){}
+  }
+  tab('quizzes');
+  if(deep){quizMap[deep.id]=deep;showIntro(deep)}
+})();
 </script>
 </body></html>
