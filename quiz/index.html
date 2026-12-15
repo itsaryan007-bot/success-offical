@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SUCCESS OFFICAL Quiz</title>
+<title>EDGE QUIZES</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 <style>
@@ -17,7 +17,7 @@ small,.muted{color:var(--muted)}#status{white-space:pre-wrap;margin-top:10px;fon
 @media(max-width:600px){.row{grid-template-columns:1fr}main{padding:11px}}
 </style></head>
 <body>
-<header><h1>SUCCESS OFFICAL — Quiz Creator</h1><p>Create quizzes in Telegram Mini App • Excel import supported</p></header>
+<header><h1>EDGE QUIZES</h1><p>Create quizzes in Telegram Mini App • Excel import supported</p></header>
 <main>
 <div class="card"><span class="pill" id="who">Checking Telegram…</span><p class="muted">Quiz creation is available only when opened inside Telegram. Your Telegram identity is verified by the backend.</p></div>
 <section class="card">
@@ -63,6 +63,6 @@ function escapeHtml(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':
 document.getElementById('sample').onclick=()=>{const sample=[{"Question (English)":"What is 2 + 2?","Question (Hindi)":"2 + 2 कितना है?","Option A":"3","Option B":"4","Option C":"5","Option D":"6","Correct Answer":"B","Explanation (English)":"Two plus two equals four.","Subject":"Maths","Chapter":"Arithmetic","Difficulty":"Easy","Marks":2,"Negative Marks":0.5}];const ws=XLSX.utils.json_to_sheet(sample);const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Questions');XLSX.writeFile(wb,'SUCCESS_OFFICAL_Quiz_Template.xlsx')};
 document.getElementById('create').onclick=async()=>{const status=document.getElementById('status');if(!initData){status.textContent='Please open this Mini App from your Telegram bot first.';return}if(!document.getElementById('title').value.trim()){status.textContent='Enter a quiz title.';return}if(!questions.length){status.textContent='Import an Excel file with at least one question.';return}const bad=questions.find(q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer));if(bad){status.textContent='Some questions have missing options or an invalid Correct Answer. Use A, B, C or D.';return}
 const payload={initData,quiz:{title:document.getElementById('title').value.trim(),duration_seconds:Number(document.getElementById('duration').value||0)*60,marks_per_question:Number(document.getElementById('marks').value||1),negative_marks:Number(document.getElementById('negative').value||0),shuffle_questions:document.getElementById('shuffleQ').checked,shuffle_options:document.getElementById('shuffleO').checked,show_results:document.getElementById('results').value==='true'},questions};
-const btn=document.getElementById('create');btn.disabled=true;status.textContent='Creating quiz…';try{const r=await fetch('/functions/v1/quiz-api',{method:'POST',headers:{'Content-Type':'application/json','apikey':'sb_publishable_zs76rYXV78qbCFy4E81JXA_bOMJkQEz'},body:JSON.stringify(payload)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');document.getElementById('result').hidden=false;document.getElementById('quizInfo').textContent=`${j.title} • ${j.question_count} questions • Quiz code: ${j.quiz_code}`;status.textContent='Quiz saved successfully.';}catch(e){status.textContent='Error: '+e.message+'\nCheck the Edge Function deployment and app configuration.'}finally{btn.disabled=false}};
+const btn=document.getElementById('create');btn.disabled=true;status.textContent='Creating quiz…';try{const r=await fetch('https://zsrybfrnvxzdszxcovxi.supabase.co/functions/v1/quiz-api',{method:'POST',headers:{'Content-Type':'application/json','apikey':'sb_publishable_zs76rYXV78qbCFy4E81JXA_bOMJkQEz'},body:JSON.stringify(payload)});const j=await r.json();if(!r.ok)throw new Error(j.error||'Request failed');document.getElementById('result').hidden=false;document.getElementById('quizInfo').textContent=`${j.title} • ${j.question_count} questions • Quiz code: ${j.quiz_code}`;status.textContent='Quiz saved successfully.';}catch(e){status.textContent='Error: '+e.message+'\nCheck the Edge Function deployment and app configuration.'}finally{btn.disabled=false}};
 </script>
 </body></html>
