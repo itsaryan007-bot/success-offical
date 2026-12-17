@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v5";
+const VERSION = "v6";
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
 const OWNER = String(Deno.env.get("QUIZ_OWNER_ID") ?? "");
@@ -264,6 +264,12 @@ async function onMessage(msg: any) {
   }
 }
 
+async function onMyChatMember(u: any) {
+  const chat = u.chat, st = u.new_chat_member?.status;
+  if (chat?.type === "private" || !["member", "administrator"].includes(st)) return;
+  await say(chat.id, "👋 <b>EDGE QUIZES bot is ready in this group.</b>\n\nTo start a quiz send: <code>/quiz CODE</code>\n(use the quiz code or the group link from the Library). Group admins press ▶️ Start.\n\nTip: make me an admin so polls and results work smoothly.");
+}
+
 async function onCallback(cb: any) {
   const chat = cb.message?.chat, from = cb.from;
   const [kind, code] = String(cb.data || "").split(":");
@@ -311,7 +317,7 @@ Deno.serve(async (req) => {
       const r = await fetch(`https://api.telegram.org/bot${TOKEN}/setWebhook`, {
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ url: SELF, secret_token: SECRET, drop_pending_updates: true,
-          allowed_updates: ["message", "callback_query", "poll", "poll_answer"] }),
+          allowed_updates: ["message", "callback_query", "poll", "poll_answer", "my_chat_member"] }),
       });
       return json({ version: VERSION, telegram_says: await r.json() });
     }
@@ -338,7 +344,10 @@ Deno.serve(async (req) => {
   let update: any;
   try { update = await req.json(); } catch { return new Response("bad request", { status: 400 }); }
   try {
+    const m = update.message ?? update.callback_query?.message ?? update.my_chat_member;
+    console.log(JSON.stringify({ update: Object.keys(update).filter((k) => k !== "update_id")[0], chat: m?.chat?.type, text: String(update.message?.text ?? update.callback_query?.data ?? "").slice(0, 40) }));
     if (update.tick) await advance(update.tick.session_id, update.tick.poll_id);
+    else if (update.my_chat_member) await onMyChatMember(update.my_chat_member);
     else if (update.message) await onMessage(update.message);
     else if (update.callback_query) await onCallback(update.callback_query);
     else if (update.poll_answer) await onPollAnswer(update.poll_answer);
