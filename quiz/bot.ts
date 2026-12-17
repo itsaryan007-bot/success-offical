@@ -2,8 +2,8 @@
 // Deployed as the Supabase function "quiz-bot" (Verify JWT OFF) via a one-line import of this file.
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
-const TOKEN = Deno.env.get("QUIZ_BOT_TOKEN") ?? "";
-const SECRET = Deno.env.get("QUIZ_WEBHOOK_SECRET") ?? "";
+const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
+const SECRET = (Deno.env.get("QUIZ_WEBHOOK_SECRET") ?? "").trim();
 const OWNER = String(Deno.env.get("QUIZ_OWNER_ID") ?? "");
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const MINI = Deno.env.get("MINI_APP_URL") ?? "https://itsaryan007-bot.github.io/success-offical/quiz/";
@@ -301,10 +301,28 @@ async function onPoll(poll: any) {
 }
 
 Deno.serve(async (req) => {
-  if (req.method !== "POST") return new Response("quiz-bot is running");
+  if (req.method !== "POST") {
+    // Health check: open .../quiz-bot?key=YOUR_WEBHOOK_SECRET in a browser to see what is configured correctly.
+    if (SECRET && new URL(req.url).searchParams.get("key") === SECRET) {
+      const out: Record<string, unknown> = { token_set: !!TOKEN, secret_set: !!SECRET, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
+      try { out.bot = "@" + (await tg("getMe", {})).username; } catch (e) { out.bot_error = String((e as any)?.message ?? e); }
+      try {
+        const w = await tg("getWebhookInfo", {});
+        out.webhook_url = w.url; out.pending_updates = w.pending_update_count; out.last_error = w.last_error_message ?? null;
+      } catch (e) { out.webhook_error = String((e as any)?.message ?? e); }
+      try { const { error } = await db.from("quiz_bot_sessions").select("id").limit(1); out.database = error ? "ERROR: " + error.message : "ok"; }
+      catch (e) { out.database = "ERROR: " + String((e as any)?.message ?? e); }
+      return new Response(JSON.stringify(out, null, 2), { headers: { "Content-Type": "application/json" } });
+    }
+    return new Response("quiz-bot is running");
+  }
   if (!TOKEN || !SECRET) return new Response("not configured", { status: 500 });
-  const authorised = req.headers.get("x-telegram-bot-api-secret-token") === SECRET || req.headers.get("x-tick-secret") === SECRET;
-  if (!authorised) return new Response("forbidden", { status: 403 });
+  const sent = (req.headers.get("x-telegram-bot-api-secret-token") ?? req.headers.get("x-tick-secret") ?? "").trim();
+  if (sent !== SECRET) {
+    // lengths only (never the secret): 0 = Telegram sent no secret, different numbers = extra/missing characters
+    console.warn(`403 secret mismatch: received length ${sent.length}, configured length ${SECRET.length}`);
+    return new Response("forbidden", { status: 403 });
+  }
   let update: any;
   try { update = await req.json(); } catch { return new Response("bad request", { status: 400 }); }
   try {
