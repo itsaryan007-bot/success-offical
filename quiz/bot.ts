@@ -100,6 +100,16 @@ async function startSession(chatId: number, chatType: string, userId: string, z:
 }
 
 async function sendQuestion(s: any, i: number) {
+  try {
+    await sendQuestionInner(s, i);
+  } catch (e) {
+    console.error(e);
+    await say(s.chat_id, `⚠️ Could not send question ${i + 1}: ${esc(String((e as any)?.message ?? e).slice(0, 300))}`).catch(() => {});
+    await finishSession(s).catch(() => {});
+  }
+}
+
+async function sendQuestionInner(s: any, i: number) {
   const qid = s.q_order[i];
   const { data: q } = await db.from("quiz_questions").select("*").eq("id", qid).single();
   if (!q) { await finishSession(s); return; }
@@ -124,7 +134,7 @@ async function sendQuestion(s: any, i: number) {
     if (!sent) await say(s.chat_id, body);
     pollQuestion = `Q${n}/${s.total} — choose the correct answer`;
   }
-  const explanation = q.explanation_en ? String(q.explanation_en).slice(0, 200) : undefined;
+  const explanation = q.explanation_en ? String(q.explanation_en).replace(/\s*\n+\s*/g, " ").trim().slice(0, 200) : undefined;
   const poll = await tg("sendPoll", {
     chat_id: s.chat_id, question: pollQuestion, options, type: "quiz", is_anonymous: false,
     correct_option_id: correct, explanation, open_period: secs,
@@ -305,6 +315,8 @@ Deno.serve(async (req) => {
     else if (update.poll) await onPoll(update.poll);
   } catch (e) {
     console.error(e); // always answer 200 so Telegram does not keep retrying the same update
+    const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
+    if (chatId) await say(chatId, `⚠️ Something went wrong: ${esc(String((e as any)?.message ?? e).slice(0, 300))}`).catch(() => {});
   }
   return new Response("ok");
 });
