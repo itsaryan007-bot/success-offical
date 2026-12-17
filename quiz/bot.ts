@@ -3,7 +3,9 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const SECRET = (Deno.env.get("QUIZ_WEBHOOK_SECRET") ?? "").trim();
+const VERSION = "v5";
+const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
+  .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
 const OWNER = String(Deno.env.get("QUIZ_OWNER_ID") ?? "");
 const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
 const MINI = Deno.env.get("MINI_APP_URL") ?? "https://itsaryan007-bot.github.io/success-offical/quiz/";
@@ -302,9 +304,19 @@ async function onPoll(poll: any) {
 
 Deno.serve(async (req) => {
   if (req.method !== "POST") {
-    // Health check: open .../quiz-bot?key=YOUR_WEBHOOK_SECRET in a browser to see what is configured correctly.
-    if (SECRET && new URL(req.url).searchParams.get("key") === SECRET) {
-      const out: Record<string, unknown> = { token_set: !!TOKEN, secret_set: !!SECRET, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
+    const q = new URL(req.url).searchParams;
+    const json = (o: unknown) => new Response(JSON.stringify(o, null, 2), { headers: { "Content-Type": "application/json" } });
+    if (!TOKEN) return json({ version: VERSION, error: "QUIZ_BOT_TOKEN secret is empty or missing" });
+    if (q.get("setup")) { // connects Telegram to this function with the right secret; harmless to open again
+      const r = await fetch(`https://api.telegram.org/bot${TOKEN}/setWebhook`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: SELF, secret_token: SECRET, drop_pending_updates: true,
+          allowed_updates: ["message", "callback_query", "poll", "poll_answer"] }),
+      });
+      return json({ version: VERSION, telegram_says: await r.json() });
+    }
+    if (q.get("check")) { // health check, shows no secrets
+      const out: Record<string, unknown> = { version: VERSION, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
       try { out.bot = "@" + (await tg("getMe", {})).username; } catch (e) { out.bot_error = String((e as any)?.message ?? e); }
       try {
         const w = await tg("getWebhookInfo", {});
@@ -312,9 +324,9 @@ Deno.serve(async (req) => {
       } catch (e) { out.webhook_error = String((e as any)?.message ?? e); }
       try { const { error } = await db.from("quiz_bot_sessions").select("id").limit(1); out.database = error ? "ERROR: " + error.message : "ok"; }
       catch (e) { out.database = "ERROR: " + String((e as any)?.message ?? e); }
-      return new Response(JSON.stringify(out, null, 2), { headers: { "Content-Type": "application/json" } });
+      return json(out);
     }
-    return new Response("quiz-bot is running");
+    return new Response(`quiz-bot ${VERSION} is running. Open ?setup=1 to connect Telegram, ?check=1 to test.`);
   }
   if (!TOKEN || !SECRET) return new Response("not configured", { status: 500 });
   const sent = (req.headers.get("x-telegram-bot-api-secret-token") ?? req.headers.get("x-tick-secret") ?? "").trim();
