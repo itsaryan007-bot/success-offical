@@ -3,7 +3,8 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v6";
+const VERSION = "v7";
+const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
 const OWNER = String(Deno.env.get("QUIZ_OWNER_ID") ?? "");
@@ -106,7 +107,9 @@ async function sendQuestion(s: any, i: number) {
     await sendQuestionInner(s, i);
   } catch (e) {
     console.error(e);
-    await say(s.chat_id, `⚠️ Could not send question ${i + 1}: ${esc(String((e as any)?.message ?? e).slice(0, 300))}`).catch(() => {});
+    const why = esc(String((e as any)?.message ?? e).slice(0, 300));
+    const posted = await say(s.chat_id, `⚠️ Could not send question ${i + 1}: ${why}`).then(() => true).catch(() => false);
+    if (!posted && s.started_by) await say(Number(s.started_by), `⚠️ Could not send question ${i + 1} in your group: ${why}`).catch(() => {});
     await finishSession(s).catch(() => {});
   }
 }
@@ -222,6 +225,10 @@ const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
+  if (from?.username === "GroupAnonymousBot") {
+    await say(chat.id, "⚠️ You are posting as an <b>anonymous admin</b>, so I cannot see who you are. Turn off “Remain anonymous” in your admin settings, then send the command again.");
+    return;
+  }
   if (!from || from.is_bot) return;
   const uid = String(from.id), isPrivate = chat.type === "private";
   const text = String(msg.text || "").trim();
@@ -323,13 +330,17 @@ Deno.serve(async (req) => {
     }
     if (q.get("check")) { // health check, shows no secrets
       const out: Record<string, unknown> = { version: VERSION, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
-      try { out.bot = "@" + (await tg("getMe", {})).username; } catch (e) { out.bot_error = String((e as any)?.message ?? e); }
+      try {
+        const me = await tg("getMe", {});
+        out.bot = "@" + me.username; out.can_read_all_group_messages = me.can_read_all_group_messages; out.can_join_groups = me.can_join_groups;
+      } catch (e) { out.bot_error = String((e as any)?.message ?? e); }
       try {
         const w = await tg("getWebhookInfo", {});
         out.webhook_url = w.url; out.pending_updates = w.pending_update_count; out.last_error = w.last_error_message ?? null;
       } catch (e) { out.webhook_error = String((e as any)?.message ?? e); }
       try { const { error } = await db.from("quiz_bot_sessions").select("id").limit(1); out.database = error ? "ERROR: " + error.message : "ok"; }
       catch (e) { out.database = "ERROR: " + String((e as any)?.message ?? e); }
+      out.recent_updates = recent;
       return json(out);
     }
     return new Response(`quiz-bot ${VERSION} is running. Open ?setup=1 to connect Telegram, ?check=1 to test.`);
@@ -345,6 +356,8 @@ Deno.serve(async (req) => {
   try { update = await req.json(); } catch { return new Response("bad request", { status: 400 }); }
   try {
     const m = update.message ?? update.callback_query?.message ?? update.my_chat_member;
+    recent.push(`${new Date().toISOString().slice(11, 19)} ${Object.keys(update).filter((k) => k !== "update_id")[0]} ${m?.chat?.type ?? ""} ${String(update.message?.text ?? update.callback_query?.data ?? "").slice(0, 30)}`);
+    if (recent.length > 15) recent.shift();
     console.log(JSON.stringify({ update: Object.keys(update).filter((k) => k !== "update_id")[0], chat: m?.chat?.type, text: String(update.message?.text ?? update.callback_query?.data ?? "").slice(0, 40) }));
     if (update.tick) await advance(update.tick.session_id, update.tick.poll_id);
     else if (update.my_chat_member) await onMyChatMember(update.my_chat_member);
@@ -355,7 +368,10 @@ Deno.serve(async (req) => {
   } catch (e) {
     console.error(e); // always answer 200 so Telegram does not keep retrying the same update
     const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
-    if (chatId) await say(chatId, `⚠️ Something went wrong: ${esc(String((e as any)?.message ?? e).slice(0, 300))}`).catch(() => {});
+    const userId = update.message?.from?.id ?? update.callback_query?.from?.id;
+    const why = esc(String((e as any)?.message ?? e).slice(0, 300));
+    const posted = chatId ? await say(chatId, `⚠️ Something went wrong: ${why}`).then(() => true).catch(() => false) : false;
+    if (!posted && userId) await say(userId, `⚠️ I could not reply in your group (chat ${chatId}). Reason: ${why}`).catch(() => {});
   }
   return new Response("ok");
 });
