@@ -1,0 +1,428 @@
+// EDGE QUIZES - Telegram bot (webhook). Private-chat and group quizzes with native quiz polls.
+// Deployed as the Supabase function "quiz-bot" (Verify JWT OFF) via a one-line import of this file.
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+
+const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
+const VERSION = "v8";
+const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
+const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
+  .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
+const OWNER = String(Deno.env.get("QUIZ_OWNER_ID") ?? "");
+const SB_URL = Deno.env.get("SUPABASE_URL") ?? "";
+const MINI = Deno.env.get("MINI_APP_URL") ?? "https://itsaryan007-bot.github.io/success-offical/quiz/";
+const SELF = `${SB_URL}/functions/v1/quiz-bot`;
+const db = createClient(SB_URL, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "");
+
+const KEYS = ["A", "B", "C", "D"];
+const MEDALS = ["🥇", "🥈", "🥉"];
+const DEFAULT_SECS = 30; // per question, unless the question sets its own time limit
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const esc = (s: unknown) => String(s ?? "").replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const num = (v: any, d: number) => (v === null || v === undefined || v === "" ? d : Number.isFinite(Number(v)) ? Number(v) : d);
+const clamp = (n: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, n));
+const fmtNum = (n: number) => String(Math.round(n * 100) / 100);
+const fmtTime = (s: number) => `${Math.floor(Math.max(0, s) / 60)}:${String(Math.round(Math.max(0, s)) % 60).padStart(2, "0")}`;
+const nameOf = (u: any) => [u.first_name, u.last_name].filter(Boolean).join(" ") || u.username || String(u.id);
+const shuffle = <T,>(a: T[]) => {
+  const b = [...a];
+  for (let i = b.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [b[i], b[j]] = [b[j], b[i]]; }
+  return b;
+};
+const effMarks = (q: any, z: any) => num(q?.marks, num(z?.marks_per_question, 1));
+const effNeg = (q: any, z: any) => num(q?.negative_marks, num(z?.negative_marks, 0));
+
+async function tg(method: string, params: Record<string, unknown>) {
+  const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(params),
+  });
+  const j = await r.json();
+  if (!j.ok) throw new Error(`${method}: ${j.description}`);
+  return j.result;
+}
+const say = (chat_id: number, text: string, extra: Record<string, unknown> = {}) =>
+  tg("sendMessage", { chat_id, text: text.slice(0, 4000), parse_mode: "HTML", link_preview_options: { is_disabled: true }, ...extra });
+
+// ---------- quizzes ----------
+async function findQuiz(code: string, userId: string) {
+  const c = String(code || "").replace(/[^A-Za-z0-9]/g, "").toUpperCase();
+  if (!c) return null;
+  const { data } = await db.from("quiz_quizzes").select("*").eq("quiz_code", c).maybeSingle();
+  if (!data) return null;
+  return data;
+}
+
+const clampSecs = (n: number) => clamp(Math.round(n), 5, 120);
+
+async function cardContent(z: any, isPrivate: boolean, secs: number) {
+  const code = z.quiz_code;
+  if (z.is_closed) {
+    return { text: `🎯 <b>${esc(z.title)}</b>\n🔒 This quiz is closed.`, kb: [[{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]] };
+  }
+  const { count } = await db.from("quiz_questions").select("id", { count: "exact", head: true }).eq("quiz_id", z.id);
+  const timer = secs ? `${secs}s for every question` : `${DEFAULT_SECS}s per question (or the question's own time)`;
+  const text = `🎯 <b>${esc(z.title)}</b>\n${count ?? 0} questions · +${fmtNum(num(z.marks_per_question, 1))} / −${fmtNum(num(z.negative_marks, 0))} marking\n⏱ ${timer}`;
+  const base = secs || DEFAULT_SECS;
+  const timerRow = [
+    { text: "➖ 5s", callback_data: `tm:${code}:${clampSecs(base - 5)}` },
+    { text: `⏱ ${secs ? secs + "s" : "Auto"}`, callback_data: "noop" },
+    { text: "➕ 5s", callback_data: `tm:${code}:${clampSecs(base + 5)}` },
+  ];
+  const kb = isPrivate
+    ? [timerRow, [{ text: "▶️ Play here in chat", callback_data: `pc:${code}:${secs}` }],
+       [{ text: "📱 Open in Mini App", web_app: { url: `${MINI}?code=${code}` } }],
+       [{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]]
+    : [timerRow, [{ text: "▶️ Start quiz", callback_data: `gs:${code}:${secs}` }], [{ text: "🏆 Group leaderboard", callback_data: `lb:${code}` }]];
+  return { text, kb };
+}
+
+async function sendCard(chatId: number, isPrivate: boolean, z: any, secs = 0) {
+  const { text, kb } = await cardContent(z, isPrivate, secs);
+  await say(chatId, text, { reply_markup: { inline_keyboard: kb } });
+}
+
+// In a group only that group's results are shown; in private chat the overall board is shown.
+async function sendLeaderboard(chatId: number, z: any, groupOnly = false) {
+  if (!z.show_results) { await say(chatId, "🔒 Results are hidden for this quiz."); return; }
+  let q = db.from("quiz_attempts").select("telegram_id,display_name,score,time_taken_seconds")
+    .eq("quiz_id", String(z.id)).eq("status", "submitted");
+  if (groupOnly) q = q.eq("chat_id", chatId);
+  const { data } = await q.order("score", { ascending: false }).order("time_taken_seconds", { ascending: true }).limit(1000);
+  const seen = new Set<string>();
+  const rows: any[] = [];
+  for (const r of data || []) { if (seen.has(r.telegram_id)) continue; seen.add(r.telegram_id); rows.push(r); }
+  if (!rows.length) { await say(chatId, `🏆 <b>${esc(z.title)}</b>\n\n${groupOnly ? "No results in this group yet." : "No results yet. Be the first!"}`); return; }
+  const lines = rows.slice(0, 10).map((r, i) =>
+    `${MEDALS[i] ?? `${i + 1}.`} ${esc(r.display_name || "Learner")} — ${fmtNum(Number(r.score))} · ${fmtTime(r.time_taken_seconds ?? 0)}`);
+  await say(chatId, `🏆 <b>${esc(z.title)}</b>\n${groupOnly ? "This group's leaderboard" : "Best attempt per learner"}\n\n${lines.join("\n")}`);
+}
+
+// Clean-up: close sessions stuck for 3+ hours, delete finished sessions older than 3 days (polls/answers go with them).
+async function cleanup() {
+  const stuck = await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString() })
+    .eq("status", "running").lt("started_at", new Date(Date.now() - 3 * 3600e3).toISOString()).select("id");
+  const old = await db.from("quiz_bot_sessions").delete()
+    .eq("status", "finished").lt("started_at", new Date(Date.now() - 3 * 86400e3).toISOString()).select("id");
+  return { stuck_sessions_closed: stuck.data?.length ?? 0, old_sessions_deleted: old.data?.length ?? 0 };
+}
+
+// ---------- sessions ----------
+async function runningSession(chatId: number) {
+  const since = new Date(Date.now() - 2 * 3600e3).toISOString();
+  const { data } = await db.from("quiz_bot_sessions").select("*").eq("chat_id", chatId).eq("status", "running")
+    .gte("started_at", since).order("started_at", { ascending: false }).limit(1);
+  return data?.[0] ?? null;
+}
+
+async function startSession(chatId: number, chatType: string, userId: string, z: any, secs = 0) {
+  if (z.is_closed) { await say(chatId, "🔒 This quiz is closed."); return; }
+  cleanup().catch(() => {});
+  await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString(), current_poll_id: null })
+    .eq("chat_id", chatId).eq("status", "running");
+  const { data: qs } = await db.from("quiz_questions").select("id").eq("quiz_id", z.id).order("question_number");
+  const ids = (qs || []).map((q: any) => String(q.id));
+  if (!ids.length) { await say(chatId, "This quiz has no questions."); return; }
+  const { data: s, error } = await db.from("quiz_bot_sessions").insert({
+    quiz_id: String(z.id), quiz_code: z.quiz_code, title: z.title, chat_id: chatId, chat_type: chatType, started_by: userId,
+    q_order: z.shuffle_questions ? shuffle(ids) : ids, option_shuffle: !!z.shuffle_options, total: ids.length, secs_override: secs || null,
+  }).select("*").single();
+  if (error) throw error;
+  await say(chatId, `🎯 <b>${esc(z.title)}</b> starts in 5 seconds…\n${ids.length} questions. ${secs ? `${secs}s per question. ` : ""}Answer each poll before the timer ends.`);
+  await sleep(5000);
+  await sendQuestion(s, 0);
+}
+
+async function sendQuestion(s: any, i: number) {
+  try {
+    await sendQuestionInner(s, i);
+  } catch (e) {
+    console.error(e);
+    const why = esc(String((e as any)?.message ?? e).slice(0, 300));
+    const posted = await say(s.chat_id, `⚠️ Could not send question ${i + 1}: ${why}`).then(() => true).catch(() => false);
+    if (!posted && s.started_by) await say(Number(s.started_by), `⚠️ Could not send question ${i + 1} in your group: ${why}`).catch(() => {});
+    await finishSession(s).catch(() => {});
+  }
+}
+
+async function sendQuestionInner(s: any, i: number) {
+  const qid = s.q_order[i];
+  const { data: q } = await db.from("quiz_questions").select("*").eq("id", qid).single();
+  if (!q) { await finishSession(s); return; }
+  const n = i + 1;
+  const keys = s.option_shuffle ? shuffle(KEYS) : KEYS;
+  const options = keys.map((k) => String(q["option_" + k.toLowerCase()] ?? "").slice(0, 100) || "-");
+  const correct = keys.indexOf(q.correct_answer);
+  const secs = s.secs_override ? clampSecs(s.secs_override) : clamp(Math.round(num(q.time_limit_seconds, DEFAULT_SECS)), 5, 120);
+  const full = `Q${n}/${s.total}. ${q.question_en}`;
+  let pollQuestion = full;
+  if (full.length > 300 || q.question_hi || q.question_image_url) { // long / Hindi / image questions go in a message first
+    const body = `<b>Q${n}/${s.total}</b>\n${esc(q.question_en)}${q.question_hi ? `\n\n${esc(q.question_hi)}` : ""}`;
+    let sent = false;
+    if (/^https?:\/\//i.test(q.question_image_url || "")) {
+      try {
+        await tg("sendPhoto", { chat_id: s.chat_id, photo: q.question_image_url, parse_mode: "HTML", caption: body.length <= 1000 ? body : `<b>Q${n}/${s.total}</b>` });
+        sent = body.length <= 1000;
+        if (!sent) await say(s.chat_id, body);
+        sent = true;
+      } catch (_) { sent = false; }
+    }
+    if (!sent) await say(s.chat_id, body);
+    pollQuestion = `Q${n}/${s.total} — choose the correct answer`;
+  }
+  const explanation = q.explanation_en ? String(q.explanation_en).replace(/\s*\n+\s*/g, " ").trim().slice(0, 200) : undefined;
+  const poll = await tg("sendPoll", {
+    chat_id: s.chat_id, question: pollQuestion, options, type: "quiz", is_anonymous: false,
+    correct_option_id: correct, explanation, open_period: secs,
+  });
+  const pollId = poll.poll.id;
+  await db.from("quiz_bot_polls").insert({ poll_id: pollId, session_id: s.id, question_id: String(qid), q_index: i, correct_option: correct });
+  await db.from("quiz_bot_sessions").update({ idx: i, current_poll_id: pollId }).eq("id", s.id);
+  // Serverless: wake up again when the timer ends and move to the next question.
+  const wake = (async () => {
+    await sleep((secs + 2) * 1000);
+    await fetch(SELF, { method: "POST", headers: { "Content-Type": "application/json", "x-tick-secret": SECRET },
+      body: JSON.stringify({ tick: { session_id: s.id, poll_id: pollId } }) }).catch(() => {});
+  })();
+  (globalThis as any).EdgeRuntime?.waitUntil?.(wake);
+}
+
+// Only one caller can "claim" the current poll, so timer, close event and private answers never double-advance.
+async function advance(sessionId: string, pollId: string, delayMs = 0) {
+  const { data } = await db.from("quiz_bot_sessions").update({ current_poll_id: null })
+    .eq("id", sessionId).eq("current_poll_id", pollId).eq("status", "running").select("*");
+  const s = data?.[0];
+  if (!s) return;
+  if (delayMs) await sleep(delayMs);
+  if (s.idx + 1 >= s.total) await finishSession(s);
+  else await sendQuestion(s, s.idx + 1);
+}
+
+async function finishSession(s: any) {
+  await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString(), current_poll_id: null }).eq("id", s.id);
+  const { data: z } = await db.from("quiz_quizzes").select("*").eq("id", s.quiz_id).maybeSingle();
+  const { data: qs } = await db.from("quiz_questions").select("id,marks,negative_marks").eq("quiz_id", s.quiz_id);
+  const { data: ans } = await db.from("quiz_bot_answers").select("*").eq("session_id", s.id);
+  const { data: polls } = await db.from("quiz_bot_polls").select("question_id,opened_at").eq("session_id", s.id);
+  const qm = new Map<string, any>((qs || []).map((q: any) => [String(q.id), q]));
+  const opened = new Map<string, number>((polls || []).map((p: any) => [p.question_id, Date.parse(p.opened_at)]));
+  const asked: string[] = (s.q_order as string[]).slice(0, Math.max(0, s.idx + 1));
+  const totalMarks = asked.reduce((t, id) => t + effMarks(qm.get(id), z), 0);
+
+  const users = new Map<string, any>();
+  for (const a of ans || []) {
+    const u = users.get(a.user_id) ?? { id: a.user_id, name: a.display_name, score: 0, correct: 0, wrong: 0, time: 0 };
+    const q = qm.get(a.question_id);
+    if (a.is_correct) { u.correct++; u.score += effMarks(q, z); } else { u.wrong++; u.score -= effNeg(q, z); }
+    u.time += Math.max(0, (Date.parse(a.answered_at) - (opened.get(a.question_id) ?? Date.parse(a.answered_at))) / 1000);
+    users.set(a.user_id, u);
+  }
+  const board = [...users.values()].sort((a, b) => b.score - a.score || a.time - b.time);
+  if (board.length) { // same table the Mini App reads, so one leaderboard covers all three formats
+    await db.from("quiz_attempts").insert(board.map((u) => ({
+      quiz_id: String(s.quiz_id), telegram_id: u.id, display_name: u.name, status: "submitted", layout: {},
+      started_at: s.started_at, submitted_at: new Date().toISOString(), score: Math.round(u.score * 100) / 100,
+      total_marks: Math.round(totalMarks * 100) / 100, correct_count: u.correct, wrong_count: u.wrong,
+      unanswered_count: Math.max(0, asked.length - u.correct - u.wrong), time_taken_seconds: Math.round(u.time),
+      source: s.chat_type === "private" ? "bot" : "group", chat_id: s.chat_type === "private" ? null : s.chat_id,
+    })));
+  }
+  const code = s.quiz_code;
+  if (s.chat_type === "private") {
+    const me = board[0];
+    const text = me
+      ? `🏁 <b>Quiz finished!</b>\n${esc(s.title)}\n\n<b>Score: ${fmtNum(me.score)} / ${fmtNum(totalMarks)}</b>\n✅ ${me.correct} correct · ❌ ${me.wrong} wrong · ⏭ ${Math.max(0, asked.length - me.correct - me.wrong)} skipped\n⏱ ${fmtTime(me.time)}`
+      : `🏁 <b>Quiz finished!</b>\nYou did not answer any question.`;
+    await say(s.chat_id, text, { reply_markup: { inline_keyboard: [
+      [{ text: "📱 Review in Mini App", web_app: { url: `${MINI}?code=${code}` } }],
+      [{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]] } });
+  } else {
+    const lines = board.slice(0, 10).map((u, i) =>
+      `${MEDALS[i] ?? `${i + 1}.`} ${esc(u.name)} — ${fmtNum(u.score)}/${fmtNum(totalMarks)} (✅${u.correct} ❌${u.wrong}) · ${fmtTime(u.time)}`);
+    await say(s.chat_id, `🏁 <b>Quiz finished!</b>\n${esc(s.title)}\n\n${lines.join("\n") || "No one answered."}`,
+      { reply_markup: { inline_keyboard: [[{ text: "🏆 Group leaderboard", callback_data: `lb:${code}` }]] } });
+  }
+}
+
+// ---------- Telegram updates ----------
+async function isAdmin(chatId: number, chatType: string, userId: string) {
+  if (chatType === "private" || userId === OWNER) return true;
+  try {
+    const m = await tg("getChatMember", { chat_id: chatId, user_id: Number(userId) });
+    return m.status === "creator" || m.status === "administrator";
+  } catch (_) { return false; }
+}
+
+const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (admins)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
+
+async function onMessage(msg: any) {
+  const chat = msg.chat, from = msg.from;
+  if (from?.username === "GroupAnonymousBot") {
+    await say(chat.id, "⚠️ You are posting as an <b>anonymous admin</b>, so I cannot see who you are. Turn off “Remain anonymous” in your admin settings, then send the command again.");
+    return;
+  }
+  if (!from || from.is_bot) return;
+  const uid = String(from.id), isPrivate = chat.type === "private";
+  const text = String(msg.text || "").trim();
+  if (!text) return;
+  if (!text.startsWith("/")) {
+    if (!isPrivate) return;
+    const z = await findQuiz(text, uid);
+    if (z) await sendCard(chat.id, true, z); else await say(chat.id, "Send a valid quiz code, or open a quiz link.\n\n" + HELP);
+    return;
+  }
+  const [rawCmd, ...rest] = text.split(/\s+/);
+  const cmd = rawCmd.split("@")[0].toLowerCase();
+  const arg = rest.join(" ").replace(/^quiz_/i, "");
+  switch (cmd) {
+    case "/start": case "/quiz": case "/play": {
+      if (!arg) {
+        await say(chat.id, HELP, isPrivate ? { reply_markup: { inline_keyboard: [[{ text: "📱 Open Mini App", web_app: { url: MINI } }]] } } : {});
+        return;
+      }
+      const z = await findQuiz(arg, uid);
+      if (!z) { await say(chat.id, "❌ Quiz not found. Check the code."); return; }
+      await sendCard(chat.id, isPrivate, z);
+      return;
+    }
+    case "/leaderboard": case "/top": {
+      const z = await findQuiz(arg, uid);
+      if (!z) { await say(chat.id, "Usage: /leaderboard CODE"); return; }
+      await sendLeaderboard(chat.id, z, !isPrivate);
+      return;
+    }
+    case "/time": {
+      const s = await runningSession(chat.id);
+      if (!s) { await say(chat.id, "No quiz is running here."); return; }
+      if (!(await isAdmin(chat.id, chat.type, uid))) { await say(chat.id, "Only group admins can change the timer."); return; }
+      const n = /^auto$/i.test(arg) ? 0 : Number(arg);
+      if (!Number.isFinite(n) || (n !== 0 && (n < 5 || n > 120))) { await say(chat.id, "Usage: /time 30 (5 to 120 seconds) or /time auto"); return; }
+      await db.from("quiz_bot_sessions").update({ secs_override: n || null }).eq("id", s.id);
+      await say(chat.id, n ? `⏱ Timer set to <b>${n}s</b> per question, from the next question.` : "⏱ Timer is back to automatic.");
+      return;
+    }
+    case "/stop": {
+      const s = await runningSession(chat.id);
+      if (!s) { await say(chat.id, "No quiz is running here."); return; }
+      if (!(await isAdmin(chat.id, chat.type, uid))) { await say(chat.id, "Only group admins can stop the quiz."); return; }
+      await finishSession(s);
+      return;
+    }
+    default:
+      if (isPrivate) await say(chat.id, HELP);
+  }
+}
+
+async function onMyChatMember(u: any) {
+  const chat = u.chat, st = u.new_chat_member?.status;
+  if (chat?.type === "private" || !["member", "administrator"].includes(st)) return;
+  await say(chat.id, "👋 <b>EDGE QUIZES bot is ready in this group.</b>\n\nTo start a quiz send: <code>/quiz CODE</code>\n(use the quiz code or the group link from the Library). Group admins press ▶️ Start.\n\nTip: make me an admin so polls and results work smoothly.");
+}
+
+async function onCallback(cb: any) {
+  const chat = cb.message?.chat, from = cb.from;
+  const [kind, code, extra] = String(cb.data || "").split(":");
+  const answer = (text?: string) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: !!text }).catch(() => {});
+  if (kind === "noop" || !chat) { await answer(); return; }
+  const uid = String(from.id), isPrivate = chat.type === "private";
+  const z = await findQuiz(code, uid);
+  if (!z) { await answer("Quiz not found."); return; }
+  const n = Number(extra), secs = n > 0 ? clampSecs(n) : 0;
+  if (kind === "lb") { await answer(); await sendLeaderboard(chat.id, z, !isPrivate); return; }
+  if (kind === "tm") { // timer buttons on the quiz card
+    if (!(await isAdmin(chat.id, chat.type, uid))) { await answer("Only group admins can change the timer."); return; }
+    await answer();
+    const { text, kb } = await cardContent(z, isPrivate, secs);
+    await tg("editMessageText", { chat_id: chat.id, message_id: cb.message.message_id, text, parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: kb } }).catch(() => {});
+    return;
+  }
+  if (z.is_closed && (kind === "pc" || kind === "gs")) { await answer("🔒 This quiz is closed."); return; }
+  if (kind === "pc" && isPrivate) { await answer(); await startSession(chat.id, chat.type, uid, z, secs); return; }
+  if (kind === "gs" && !isPrivate) {
+    if (!(await isAdmin(chat.id, chat.type, uid))) { await answer("Only group admins can start the quiz."); return; }
+    if (await runningSession(chat.id)) { await answer("A quiz is already running here. Admins can use /stop."); return; }
+    await answer();
+    await startSession(chat.id, chat.type, uid, z, secs);
+    return;
+  }
+  await answer();
+}
+
+async function onPollAnswer(pa: any) {
+  if (!pa.option_ids?.length || !pa.user) return;
+  const { data: p } = await db.from("quiz_bot_polls").select("*").eq("poll_id", pa.poll_id).maybeSingle();
+  if (!p) return;
+  await db.from("quiz_bot_answers").upsert({
+    session_id: p.session_id, user_id: String(pa.user.id), display_name: nameOf(pa.user), question_id: p.question_id,
+    selected_option: pa.option_ids[0], is_correct: pa.option_ids[0] === p.correct_option,
+  }, { onConflict: "session_id,user_id,question_id", ignoreDuplicates: true });
+  const { data: s } = await db.from("quiz_bot_sessions").select("chat_type").eq("id", p.session_id).maybeSingle();
+  if (s?.chat_type === "private") await advance(p.session_id, pa.poll_id, 1500); // private: next question right after answering
+}
+
+async function onPoll(poll: any) {
+  if (!poll.is_closed) return;
+  const { data: p } = await db.from("quiz_bot_polls").select("session_id").eq("poll_id", poll.id).maybeSingle();
+  if (p) await advance(p.session_id, poll.id);
+}
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") {
+    const q = new URL(req.url).searchParams;
+    const json = (o: unknown) => new Response(JSON.stringify(o, null, 2), { headers: { "Content-Type": "application/json" } });
+    if (!TOKEN) return json({ version: VERSION, error: "QUIZ_BOT_TOKEN secret is empty or missing" });
+    if (q.get("setup")) { // connects Telegram to this function with the right secret; harmless to open again
+      const r = await fetch(`https://api.telegram.org/bot${TOKEN}/setWebhook`, {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: SELF, secret_token: SECRET, drop_pending_updates: true,
+          allowed_updates: ["message", "callback_query", "poll", "poll_answer", "my_chat_member"] }),
+      });
+      return json({ version: VERSION, telegram_says: await r.json() });
+    }
+    if (q.get("cleanup")) return json({ version: VERSION, ...(await cleanup()) });
+    if (q.get("check")) { // health check, shows no secrets
+      const out: Record<string, unknown> = { version: VERSION, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
+      try {
+        const me = await tg("getMe", {});
+        out.bot = "@" + me.username; out.can_read_all_group_messages = me.can_read_all_group_messages; out.can_join_groups = me.can_join_groups;
+      } catch (e) { out.bot_error = String((e as any)?.message ?? e); }
+      try {
+        const w = await tg("getWebhookInfo", {});
+        out.webhook_url = w.url; out.pending_updates = w.pending_update_count; out.last_error = w.last_error_message ?? null;
+      } catch (e) { out.webhook_error = String((e as any)?.message ?? e); }
+      try { const { error } = await db.from("quiz_bot_sessions").select("id").limit(1); out.database = error ? "ERROR: " + error.message : "ok"; }
+      catch (e) { out.database = "ERROR: " + String((e as any)?.message ?? e); }
+      out.recent_updates = recent;
+      return json(out);
+    }
+    return new Response(`quiz-bot ${VERSION} is running. Open ?setup=1 to connect Telegram, ?check=1 to test.`);
+  }
+  if (!TOKEN || !SECRET) return new Response("not configured", { status: 500 });
+  const sent = (req.headers.get("x-telegram-bot-api-secret-token") ?? req.headers.get("x-tick-secret") ?? "").trim();
+  if (sent !== SECRET) {
+    // lengths only (never the secret): 0 = Telegram sent no secret, different numbers = extra/missing characters
+    console.warn(`403 secret mismatch: received length ${sent.length}, configured length ${SECRET.length}`);
+    return new Response("forbidden", { status: 403 });
+  }
+  let update: any;
+  try { update = await req.json(); } catch { return new Response("bad request", { status: 400 }); }
+  try {
+    const m = update.message ?? update.callback_query?.message ?? update.my_chat_member;
+    recent.push(`${new Date().toISOString().slice(11, 19)} ${Object.keys(update).filter((k) => k !== "update_id")[0]} ${m?.chat?.type ?? ""} ${String(update.message?.text ?? update.callback_query?.data ?? "").slice(0, 30)}`);
+    if (recent.length > 15) recent.shift();
+    console.log(JSON.stringify({ update: Object.keys(update).filter((k) => k !== "update_id")[0], chat: m?.chat?.type, text: String(update.message?.text ?? update.callback_query?.data ?? "").slice(0, 40) }));
+    if (update.tick) await advance(update.tick.session_id, update.tick.poll_id);
+    else if (update.my_chat_member) await onMyChatMember(update.my_chat_member);
+    else if (update.message) await onMessage(update.message);
+    else if (update.callback_query) await onCallback(update.callback_query);
+    else if (update.poll_answer) await onPollAnswer(update.poll_answer);
+    else if (update.poll) await onPoll(update.poll);
+  } catch (e) {
+    console.error(e); // always answer 200 so Telegram does not keep retrying the same update
+    const chatId = update.message?.chat?.id ?? update.callback_query?.message?.chat?.id;
+    const userId = update.message?.from?.id ?? update.callback_query?.from?.id;
+    const why = esc(String((e as any)?.message ?? e).slice(0, 300));
+    const posted = chatId ? await say(chatId, `⚠️ Something went wrong: ${why}`).then(() => true).catch(() => false) : false;
+    if (!posted && userId) await say(userId, `⚠️ I could not reply in your group (chat ${chatId}). Reason: ${why}`).catch(() => {});
+  }
+  return new Response("ok");
+});
