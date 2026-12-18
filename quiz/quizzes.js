@@ -15,11 +15,12 @@ function card(q,mine){
   quizMap[q.id]=q;
   const dur=q.duration_seconds>0?Math.round(q.duration_seconds/60)+' min':'No overall timer';
   const id=esc(q.id);
-  return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':'Draft'}</span>`:''}</div>
+  return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${q.is_closed?'<span class="pill wrong">🔒 Closed</span>':mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':(q.is_owner?'Draft':'Private')}</span>`:''}</div>
   <p class="muted">${q.question_count} questions · ${dur}${q.best_score!=null?` · Best score ${fmtNum(q.best_score)}`:''}</p>
-  <button class="btn sm" data-act="intro" data-id="${id}">${q.attempts?'Retake':'Start'}</button>
+  ${q.in_progress?`<button class="btn sm" data-act="resume" data-id="${id}" data-code="${esc(q.code)}" data-title="${esc(q.title)}">▶️ Resume · ${q.in_progress.answered}/${q.question_count}${q.in_progress.remaining_seconds!=null?' · '+fmtTime(q.in_progress.remaining_seconds)+' left':''}</button>`:`<button class="btn sm" data-act="intro" data-id="${id}" ${q.is_closed&&!q.can_manage?'disabled':''}>${q.attempts?'Retake':'Start'}</button>`}
   ${q.last_attempt_id?`<button class="btn sm secondary" data-act="last" data-att="${esc(q.last_attempt_id)}">Last result</button>`:''}
   <button class="btn sm secondary" data-act="lb" data-id="${id}">Leaderboard</button>
+  <button class="btn sm secondary" data-act="share" data-id="${id}">📤 Share</button>
   ${mine&&q.can_manage?libraryButtons(q):''}</div>`;
 }
 
@@ -35,13 +36,13 @@ function showIntro(q){
   <li>Answers are saved as you go. If you leave, you can resume the same attempt.</li>
   ${q.duration_seconds>0?'<li>The quiz submits automatically when time ends.</li>':'<li>Some quizzes use a time limit per question and move on automatically.</li>'}
   <li>You can retake the quiz. Your best attempt counts on the leaderboard.</li></ul>
-  <button class="btn" id="goBtn" data-act="go">Start quiz</button>
+  ${q.is_closed&&!q.can_manage?'<p class="muted">🔒 This quiz is closed.</p>':'<button class="btn" id="goBtn" data-act="go">Start quiz</button>'}
   <button class="btn secondary" data-act="home">Back</button></div>`;
   show('intro');
 }
 async function startQuiz(){
   const b=$('goBtn');b.disabled=true;b.textContent='Starting…';
-  try{begin(await api('start',{quiz_id:cur.quiz.id}));localStorage.setItem(attemptKey,String(Number(localStorage.getItem(attemptKey)||0)+1));$('attemptCount').textContent=localStorage.getItem(attemptKey)}
+  try{begin(await api('start',{quiz_id:cur.quiz.id,code:cur.quiz.code}));localStorage.setItem(attemptKey,String(Number(localStorage.getItem(attemptKey)||0)+1));$('attemptCount').textContent=localStorage.getItem(attemptKey)}
   catch(e){notify(e.message);b.disabled=false;b.textContent='Start quiz'}
 }
 
@@ -49,7 +50,7 @@ async function startQuiz(){
 function begin(d){
   Object.assign(cur,{att:d.attempt_id,title:d.title,qs:d.questions,ans:d.answers||{},mode:d.mode,idx:0,busy:false,done:false});
   cur.endAt=d.remaining_seconds==null?null:Date.now()+d.remaining_seconds*1000;
-  if(cur.mode==='perq'){const i=cur.qs.findIndex(q=>!cur.ans[q.id]);cur.idx=i<0?0:i}
+  if(cur.mode==='perq'||d.resumed){const i=cur.qs.findIndex(q=>!cur.ans[q.id]);cur.idx=i<0?(d.resumed?cur.qs.length-1:0):i} // resume: continue at the first unanswered question
   clearInterval(cur.timer);enterQ();show('attempt');
   cur.timer=setInterval(tick,500);tick();
 }
@@ -155,7 +156,7 @@ function rerenderReview(){$('review').innerHTML='';const s=cur.shown;cur.shown=0
 async function showLb(id){
   $('v-lb').innerHTML='<div class="card muted">Loading leaderboard…</div>';show('lb');
   try{
-    const d=await api('leaderboard',{quiz_id:id});
+    const d=await api('leaderboard',{quiz_id:id,code:quizMap[id]?.code});
     $('v-lb').innerHTML=`<div class="card"><h2>🏆 ${esc(d.title)}</h2>${d.hidden?'<p class="muted">The creator has hidden results and the leaderboard for this quiz.</p>':
       d.top.length?`<p class="muted">${d.participants} learner(s)${d.my_rank?` · You are #${d.my_rank}`:''}. Best attempt per learner.</p>
       <table><tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>${d.top.map(r=>`<tr class="${r.me?'me':''}"><td>${r.rank}</td><td>${esc(r.name)}</td><td>${fmtNum(r.score)}</td><td>${fmtTime(r.time_taken_seconds)}</td></tr>`).join('')}</table>`:
@@ -179,3 +180,11 @@ actions.submit=()=>submit(false);
 actions.retry=()=>submit(true);
 actions.more=()=>moreReview();
 function renderResult2(){const s=cur.shown;renderResult(cur.res);while(cur.shown<s)moreReview()}
+
+/* resume an unfinished attempt (Library / Quizzes list / Home card) */
+async function resumeQuiz(info){
+  cur={quiz:info};
+  try{begin(await api('start',{quiz_id:info.id,code:info.code}))}
+  catch(e){notify(e.message)}
+}
+actions.resume=d=>resumeQuiz({id:d.id,code:d.code,title:d.title});

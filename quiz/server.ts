@@ -63,6 +63,10 @@ async function getQuiz(db: any, id: any) {
   if (!data) throw new HttpError("Quiz not found", 404);
   return data;
 }
+// Published = shown in the QUIZES list (owner decides). Unlisted quizzes still work for anyone who has the code/link.
+const hasAccess = (c: Ctx, z: any, body: any) =>
+  !!z.is_published || canManage(c, z) || (!!body.code && String(body.code).toUpperCase() === String(z.quiz_code));
+
 async function getOwnAttempt(c: Ctx, id: any) {
   if (!UUID.test(String(id || ""))) throw new HttpError("Invalid attempt");
   const { data, error } = await c.db.from("quiz_attempts").select("*").eq("id", id).eq("telegram_id", c.tid).maybeSingle();
@@ -122,7 +126,7 @@ async function createQuiz(c: Ctx, body: any, ownerId: string) {
     await c.db.from("quiz_quizzes").delete().eq("id", created.id);
     throw questionError;
   }
-  return json({ ok: true, id: created.id, title: created.title, quiz_code: created.quiz_code, question_count: rows.length, owner_id: ownerId });
+  return json({ ok: true, id: created.id, title: created.title, quiz_code: created.quiz_code, question_count: rows.length, owner_id: ownerId, is_owner: c.isOwner });
 }
 
 // ---------- quiz lists ----------
@@ -132,17 +136,29 @@ async function decorate(c: Ctx, quizzes: any[]) {
   const mine: any[] = ids.length
     ? ((await c.db.from("quiz_attempts").select("id,quiz_id,score,started_at").eq("telegram_id", c.tid).eq("status", "submitted").in("quiz_id", ids).order("started_at", { ascending: false })).data || [])
     : [];
+  const openRows: any[] = ids.length
+    ? ((await c.db.from("quiz_attempts").select("id,quiz_id,started_at").eq("telegram_id", c.tid).eq("status", "in_progress").in("quiz_id", ids)).data || [])
+    : [];
+  const openFor = (z: any) => openRows.find((a) => String(a.quiz_id) === String(z.id) && (deadline(a, z) === null || Date.now() <= (deadline(a, z) as number)));
+  const answeredCounts = new Map<string, number>();
+  await Promise.all(quizzes.map(async (z) => {
+    const a = openFor(z);
+    if (a) answeredCounts.set(String(a.id), (await c.db.from("quiz_answers").select("id", { count: "exact", head: true }).eq("attempt_id", a.id)).count || 0);
+  }));
   return quizzes.map((z, i) => {
     const my = mine.filter((a) => String(a.quiz_id) === String(z.id));
+    const op = openFor(z);
     return {
       id: z.id, title: z.title, code: z.quiz_code, duration_seconds: z.duration_seconds, question_count: counts[i],
       marks_per_question: z.marks_per_question, negative_marks: z.negative_marks, show_results: z.show_results,
-      is_published: !!z.is_published, can_manage: canManage(c, z), attempts: my.length,
+      is_published: !!z.is_published, is_closed: !!z.is_closed, is_owner: c.isOwner,
+      in_progress: op ? { attempt_id: op.id, answered: answeredCounts.get(String(op.id)) || 0,
+        remaining_seconds: deadline(op, z) === null ? null : Math.max(0, Math.round(((deadline(op, z) as number) - Date.now()) / 1000)) } : null, can_manage: canManage(c, z), attempts: my.length,
       best_score: my.length ? Math.max(...my.map((a) => Number(a.score))) : null, last_attempt_id: my[0]?.id || null,
     };
   });
 }
-const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,created_at";
+const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,created_at";
 
 async function listQuizzes(c: Ctx, body: any) {
   let q = c.db.from("quiz_quizzes").select(quizCols);
@@ -150,7 +166,7 @@ async function listQuizzes(c: Ctx, body: any) {
   else q = q.eq("is_published", true).order("created_at", { ascending: false }).limit(40);
   const { data, error } = await q;
   if (error) throw error;
-  const visible = (data || []).filter((z: any) => z.is_published || canManage(c, z));
+  const visible = (data || []).filter((z: any) => body.code || z.is_published || canManage(c, z));
   return json({ ok: true, quizzes: await decorate(c, visible) });
 }
 
@@ -164,10 +180,31 @@ async function myQuizzes(c: Ctx) {
 
 async function publishQuiz(c: Ctx, body: any) {
   const z = await getQuiz(c.db, body.quiz_id);
-  if (!canManage(c, z)) throw new HttpError("Only the quiz creator can publish this quiz", 403);
+  if (!c.isOwner) throw new HttpError("Only the owner can publish quizzes to the QUIZES list", 403);
   const { error } = await c.db.from("quiz_quizzes").update({ is_published: !!body.publish }).eq("id", z.id);
   if (error) throw error;
   return json({ ok: true, is_published: !!body.publish });
+}
+
+async function closeQuiz(c: Ctx, body: any) {
+  const z = await getQuiz(c.db, body.quiz_id);
+  if (!canManage(c, z)) throw new HttpError("Only the quiz creator can close this quiz", 403);
+  const { error } = await c.db.from("quiz_quizzes").update({ is_closed: !!body.close }).eq("id", z.id);
+  if (error) throw error;
+  return json({ ok: true, is_closed: !!body.close });
+}
+
+async function deleteQuiz(c: Ctx, body: any) {
+  const z = await getQuiz(c.db, body.quiz_id);
+  if (!canManage(c, z)) throw new HttpError("Only the quiz creator can delete this quiz", 403);
+  const qid = String(z.id);
+  await c.db.from("quiz_attempts").delete().eq("quiz_id", qid); // answers go with them (cascade)
+  await c.db.from("quiz_bot_sessions").delete().eq("quiz_id", qid);
+  const q = await c.db.from("quiz_questions").delete().eq("quiz_id", z.id);
+  if (q.error) throw q.error;
+  const r = await c.db.from("quiz_quizzes").delete().eq("id", z.id);
+  if (r.error) throw r.error;
+  return json({ ok: true });
 }
 
 // ---------- attempts ----------
@@ -230,7 +267,11 @@ async function buildResult(c: Ctx, a: any, z: any) {
 
 async function startAttempt(c: Ctx, body: any) {
   const z = await getQuiz(c.db, body.quiz_id);
-  if (!z.is_published && !canManage(c, z)) throw new HttpError("This quiz is not published yet", 403);
+  if (!hasAccess(c, z, body)) throw new HttpError("This quiz is private. Open it from its link.", 403);
+  if (z.is_closed && !canManage(c, z)) throw new HttpError("This quiz is closed.", 403);
+  try { // clean-up: attempts left unfinished for 2+ days
+    await c.db.from("quiz_attempts").delete().eq("status", "in_progress").lt("started_at", new Date(Date.now() - 2 * 86400e3).toISOString());
+  } catch (_) { /* best effort */ }
   const { data: qs, error: qe } = await c.db.from("quiz_questions").select("*").eq("quiz_id", z.id).order("question_number");
   if (qe) throw qe;
   if (!qs?.length) throw new HttpError("This quiz has no questions", 400);
@@ -324,7 +365,7 @@ async function getResult(c: Ctx, body: any) {
 
 async function leaderboard(c: Ctx, body: any) {
   const z = await getQuiz(c.db, body.quiz_id);
-  if (!z.is_published && !canManage(c, z)) throw new HttpError("This quiz is not published yet", 403);
+  if (!hasAccess(c, z, body)) throw new HttpError("This quiz is private. Open it from its link.", 403);
   if (!z.show_results && !canManage(c, z)) return json({ ok: true, hidden: true, title: z.title });
   const rows = await leaderboardRows(c.db, z.id);
   const pos = rows.findIndex((r) => r.telegram_id === c.tid);
@@ -334,6 +375,66 @@ async function leaderboard(c: Ctx, body: any) {
       rank: i + 1, name: r.display_name || "Learner", score: Number(r.score),
       time_taken_seconds: r.time_taken_seconds, me: r.telegram_id === c.tid,
     })),
+  });
+}
+
+// Home "Continue where you left": unfinished attempts that can still be resumed
+async function resumeList(c: Ctx) {
+  const { data } = await c.db.from("quiz_attempts").select("id,quiz_id,started_at").eq("telegram_id", c.tid)
+    .eq("status", "in_progress").order("started_at", { ascending: false }).limit(10);
+  const items: any[] = [];
+  for (const a of data || []) {
+    const { data: z } = await c.db.from("quiz_quizzes").select("id,title,quiz_code,duration_seconds,is_closed,creator_telegram_id").eq("id", a.quiz_id).maybeSingle();
+    if (!z) continue;
+    const dl = deadline(a, z);
+    if (dl !== null && Date.now() > dl) continue; // timed out while away
+    if (z.is_closed && !canManage(c, z)) continue;
+    const answered = (await c.db.from("quiz_answers").select("id", { count: "exact", head: true }).eq("attempt_id", a.id)).count || 0;
+    items.push({ attempt_id: a.id, quiz_id: z.id, code: z.quiz_code, title: z.title, answered, total: await countQuestions(c.db, z.id),
+      remaining_seconds: dl === null ? null : Math.max(0, Math.round((dl - Date.now()) / 1000)) });
+    if (items.length >= 3) break;
+  }
+  return json({ ok: true, items });
+}
+
+async function fetchAll(make: () => any) { // the database returns at most 1000 rows per request
+  const rows: any[] = [];
+  for (let from = 0; from < 20000; from += 1000) {
+    const { data, error } = await make().range(from, from + 999);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
+// Overall leaderboard: for every learner, the BEST score in each quiz is added up. Period: all / last 7 days / last 24 hours.
+async function globalLeaderboard(c: Ctx, body: any) {
+  const period = body.period === "week" ? "week" : body.period === "today" ? "today" : "all";
+  const since = period === "all" ? null : new Date(Date.now() - (period === "week" ? 7 : 1) * 86400e3).toISOString();
+  const hiddenQ = await c.db.from("quiz_quizzes").select("id").eq("show_results", false); // hidden-result quizzes never leak scores
+  const hidden = new Set<string>((hiddenQ.data || []).map((r: any) => String(r.id)));
+  const rows = await fetchAll(() => {
+    let q = c.db.from("quiz_attempts").select("telegram_id,display_name,quiz_id,score,submitted_at").eq("status", "submitted");
+    if (since) q = q.gte("submitted_at", since);
+    return q.order("submitted_at", { ascending: false }).order("id", { ascending: true });
+  });
+  const users = new Map<string, any>();
+  for (const r of rows) {
+    if (hidden.has(String(r.quiz_id))) continue;
+    const u = users.get(r.telegram_id) ?? { id: r.telegram_id, name: r.display_name || "Learner", best: new Map<string, number>() };
+    const sc = Number(r.score), k = String(r.quiz_id);
+    if (!u.best.has(k) || sc > u.best.get(k)) u.best.set(k, sc);
+    users.set(r.telegram_id, u);
+  }
+  const board = [...users.values()].map((u) => ({
+    id: u.id, name: u.name, score: round2([...u.best.values()].reduce((a: number, b: number) => a + b, 0)), quizzes: u.best.size,
+  })).sort((a, b) => b.score - a.score || b.quizzes - a.quizzes || a.name.localeCompare(b.name));
+  const pos = board.findIndex((u) => u.id === c.tid);
+  return json({
+    ok: true, period, participants: board.length,
+    top: board.slice(0, 20).map((u, i) => ({ rank: i + 1, name: u.name, score: u.score, quizzes: u.quizzes, me: u.id === c.tid })),
+    my: pos >= 0 ? { rank: pos + 1, score: board[pos].score, quizzes: board[pos].quizzes } : null,
   });
 }
 
@@ -356,6 +457,10 @@ Deno.serve(async (req) => {
       case "list": return await listQuizzes(c, body);
       case "mine": return await myQuizzes(c);
       case "publish": return await publishQuiz(c, body);
+      case "close": return await closeQuiz(c, body);
+      case "resume_list": return await resumeList(c);
+      case "global_leaderboard": return await globalLeaderboard(c, body);
+      case "delete": return await deleteQuiz(c, body);
       case "start": return await startAttempt(c, body);
       case "answer": return await saveAnswer(c, body);
       case "submit": return await submitAttempt(c, body);

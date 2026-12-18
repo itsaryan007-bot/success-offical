@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v7";
+const VERSION = "v8";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -48,34 +48,61 @@ async function findQuiz(code: string, userId: string) {
   if (!c) return null;
   const { data } = await db.from("quiz_quizzes").select("*").eq("quiz_code", c).maybeSingle();
   if (!data) return null;
-  if (!data.is_published && String(data.creator_telegram_id) !== userId && userId !== OWNER) return null;
   return data;
 }
 
-async function sendCard(chatId: number, isPrivate: boolean, z: any) {
-  const { count } = await db.from("quiz_questions").select("id", { count: "exact", head: true }).eq("quiz_id", z.id);
+const clampSecs = (n: number) => clamp(Math.round(n), 5, 120);
+
+async function cardContent(z: any, isPrivate: boolean, secs: number) {
   const code = z.quiz_code;
-  const text = `🎯 <b>${esc(z.title)}</b>\n${count ?? 0} questions · +${fmtNum(num(z.marks_per_question, 1))} / −${fmtNum(num(z.negative_marks, 0))} marking\n⏱ ${DEFAULT_SECS}s per question (or the question's own time)`;
+  if (z.is_closed) {
+    return { text: `🎯 <b>${esc(z.title)}</b>\n🔒 This quiz is closed.`, kb: [[{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]] };
+  }
+  const { count } = await db.from("quiz_questions").select("id", { count: "exact", head: true }).eq("quiz_id", z.id);
+  const timer = secs ? `${secs}s for every question` : `${DEFAULT_SECS}s per question (or the question's own time)`;
+  const text = `🎯 <b>${esc(z.title)}</b>\n${count ?? 0} questions · +${fmtNum(num(z.marks_per_question, 1))} / −${fmtNum(num(z.negative_marks, 0))} marking\n⏱ ${timer}`;
+  const base = secs || DEFAULT_SECS;
+  const timerRow = [
+    { text: "➖ 5s", callback_data: `tm:${code}:${clampSecs(base - 5)}` },
+    { text: `⏱ ${secs ? secs + "s" : "Auto"}`, callback_data: "noop" },
+    { text: "➕ 5s", callback_data: `tm:${code}:${clampSecs(base + 5)}` },
+  ];
   const kb = isPrivate
-    ? [[{ text: "▶️ Play here in chat", callback_data: `pc:${code}` }],
+    ? [timerRow, [{ text: "▶️ Play here in chat", callback_data: `pc:${code}:${secs}` }],
        [{ text: "📱 Open in Mini App", web_app: { url: `${MINI}?code=${code}` } }],
        [{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]]
-    : [[{ text: "▶️ Start quiz", callback_data: `gs:${code}` }], [{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]];
+    : [timerRow, [{ text: "▶️ Start quiz", callback_data: `gs:${code}:${secs}` }], [{ text: "🏆 Group leaderboard", callback_data: `lb:${code}` }]];
+  return { text, kb };
+}
+
+async function sendCard(chatId: number, isPrivate: boolean, z: any, secs = 0) {
+  const { text, kb } = await cardContent(z, isPrivate, secs);
   await say(chatId, text, { reply_markup: { inline_keyboard: kb } });
 }
 
-async function sendLeaderboard(chatId: number, z: any) {
+// In a group only that group's results are shown; in private chat the overall board is shown.
+async function sendLeaderboard(chatId: number, z: any, groupOnly = false) {
   if (!z.show_results) { await say(chatId, "🔒 Results are hidden for this quiz."); return; }
-  const { data } = await db.from("quiz_attempts").select("telegram_id,display_name,score,time_taken_seconds")
-    .eq("quiz_id", String(z.id)).eq("status", "submitted")
-    .order("score", { ascending: false }).order("time_taken_seconds", { ascending: true }).limit(1000);
+  let q = db.from("quiz_attempts").select("telegram_id,display_name,score,time_taken_seconds")
+    .eq("quiz_id", String(z.id)).eq("status", "submitted");
+  if (groupOnly) q = q.eq("chat_id", chatId);
+  const { data } = await q.order("score", { ascending: false }).order("time_taken_seconds", { ascending: true }).limit(1000);
   const seen = new Set<string>();
   const rows: any[] = [];
   for (const r of data || []) { if (seen.has(r.telegram_id)) continue; seen.add(r.telegram_id); rows.push(r); }
-  if (!rows.length) { await say(chatId, `🏆 <b>${esc(z.title)}</b>\n\nNo results yet. Be the first!`); return; }
+  if (!rows.length) { await say(chatId, `🏆 <b>${esc(z.title)}</b>\n\n${groupOnly ? "No results in this group yet." : "No results yet. Be the first!"}`); return; }
   const lines = rows.slice(0, 10).map((r, i) =>
     `${MEDALS[i] ?? `${i + 1}.`} ${esc(r.display_name || "Learner")} — ${fmtNum(Number(r.score))} · ${fmtTime(r.time_taken_seconds ?? 0)}`);
-  await say(chatId, `🏆 <b>${esc(z.title)}</b>\nBest attempt per learner\n\n${lines.join("\n")}`);
+  await say(chatId, `🏆 <b>${esc(z.title)}</b>\n${groupOnly ? "This group's leaderboard" : "Best attempt per learner"}\n\n${lines.join("\n")}`);
+}
+
+// Clean-up: close sessions stuck for 3+ hours, delete finished sessions older than 3 days (polls/answers go with them).
+async function cleanup() {
+  const stuck = await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString() })
+    .eq("status", "running").lt("started_at", new Date(Date.now() - 3 * 3600e3).toISOString()).select("id");
+  const old = await db.from("quiz_bot_sessions").delete()
+    .eq("status", "finished").lt("started_at", new Date(Date.now() - 3 * 86400e3).toISOString()).select("id");
+  return { stuck_sessions_closed: stuck.data?.length ?? 0, old_sessions_deleted: old.data?.length ?? 0 };
 }
 
 // ---------- sessions ----------
@@ -86,7 +113,9 @@ async function runningSession(chatId: number) {
   return data?.[0] ?? null;
 }
 
-async function startSession(chatId: number, chatType: string, userId: string, z: any) {
+async function startSession(chatId: number, chatType: string, userId: string, z: any, secs = 0) {
+  if (z.is_closed) { await say(chatId, "🔒 This quiz is closed."); return; }
+  cleanup().catch(() => {});
   await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString(), current_poll_id: null })
     .eq("chat_id", chatId).eq("status", "running");
   const { data: qs } = await db.from("quiz_questions").select("id").eq("quiz_id", z.id).order("question_number");
@@ -94,10 +123,10 @@ async function startSession(chatId: number, chatType: string, userId: string, z:
   if (!ids.length) { await say(chatId, "This quiz has no questions."); return; }
   const { data: s, error } = await db.from("quiz_bot_sessions").insert({
     quiz_id: String(z.id), quiz_code: z.quiz_code, title: z.title, chat_id: chatId, chat_type: chatType, started_by: userId,
-    q_order: z.shuffle_questions ? shuffle(ids) : ids, option_shuffle: !!z.shuffle_options, total: ids.length,
+    q_order: z.shuffle_questions ? shuffle(ids) : ids, option_shuffle: !!z.shuffle_options, total: ids.length, secs_override: secs || null,
   }).select("*").single();
   if (error) throw error;
-  await say(chatId, `🎯 <b>${esc(z.title)}</b> starts in 5 seconds…\n${ids.length} questions. Answer each poll before the timer ends.`);
+  await say(chatId, `🎯 <b>${esc(z.title)}</b> starts in 5 seconds…\n${ids.length} questions. ${secs ? `${secs}s per question. ` : ""}Answer each poll before the timer ends.`);
   await sleep(5000);
   await sendQuestion(s, 0);
 }
@@ -122,7 +151,7 @@ async function sendQuestionInner(s: any, i: number) {
   const keys = s.option_shuffle ? shuffle(KEYS) : KEYS;
   const options = keys.map((k) => String(q["option_" + k.toLowerCase()] ?? "").slice(0, 100) || "-");
   const correct = keys.indexOf(q.correct_answer);
-  const secs = clamp(Math.round(num(q.time_limit_seconds, DEFAULT_SECS)), 5, 120);
+  const secs = s.secs_override ? clampSecs(s.secs_override) : clamp(Math.round(num(q.time_limit_seconds, DEFAULT_SECS)), 5, 120);
   const full = `Q${n}/${s.total}. ${q.question_en}`;
   let pollQuestion = full;
   if (full.length > 300 || q.question_hi || q.question_image_url) { // long / Hindi / image questions go in a message first
@@ -193,6 +222,7 @@ async function finishSession(s: any) {
       started_at: s.started_at, submitted_at: new Date().toISOString(), score: Math.round(u.score * 100) / 100,
       total_marks: Math.round(totalMarks * 100) / 100, correct_count: u.correct, wrong_count: u.wrong,
       unanswered_count: Math.max(0, asked.length - u.correct - u.wrong), time_taken_seconds: Math.round(u.time),
+      source: s.chat_type === "private" ? "bot" : "group", chat_id: s.chat_type === "private" ? null : s.chat_id,
     })));
   }
   const code = s.quiz_code;
@@ -208,7 +238,7 @@ async function finishSession(s: any) {
     const lines = board.slice(0, 10).map((u, i) =>
       `${MEDALS[i] ?? `${i + 1}.`} ${esc(u.name)} — ${fmtNum(u.score)}/${fmtNum(totalMarks)} (✅${u.correct} ❌${u.wrong}) · ${fmtTime(u.time)}`);
     await say(s.chat_id, `🏁 <b>Quiz finished!</b>\n${esc(s.title)}\n\n${lines.join("\n") || "No one answered."}`,
-      { reply_markup: { inline_keyboard: [[{ text: "🏆 Overall leaderboard", callback_data: `lb:${code}` }]] } });
+      { reply_markup: { inline_keyboard: [[{ text: "🏆 Group leaderboard", callback_data: `lb:${code}` }]] } });
   }
 }
 
@@ -221,7 +251,7 @@ async function isAdmin(chatId: number, chatType: string, userId: string) {
   } catch (_) { return false; }
 }
 
-const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (admins)\n/leaderboard CODE – top scores";
+const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (admins)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
@@ -249,14 +279,24 @@ async function onMessage(msg: any) {
         return;
       }
       const z = await findQuiz(arg, uid);
-      if (!z) { await say(chat.id, "❌ Quiz not found, or it is not published yet."); return; }
+      if (!z) { await say(chat.id, "❌ Quiz not found. Check the code."); return; }
       await sendCard(chat.id, isPrivate, z);
       return;
     }
     case "/leaderboard": case "/top": {
       const z = await findQuiz(arg, uid);
       if (!z) { await say(chat.id, "Usage: /leaderboard CODE"); return; }
-      await sendLeaderboard(chat.id, z);
+      await sendLeaderboard(chat.id, z, !isPrivate);
+      return;
+    }
+    case "/time": {
+      const s = await runningSession(chat.id);
+      if (!s) { await say(chat.id, "No quiz is running here."); return; }
+      if (!(await isAdmin(chat.id, chat.type, uid))) { await say(chat.id, "Only group admins can change the timer."); return; }
+      const n = /^auto$/i.test(arg) ? 0 : Number(arg);
+      if (!Number.isFinite(n) || (n !== 0 && (n < 5 || n > 120))) { await say(chat.id, "Usage: /time 30 (5 to 120 seconds) or /time auto"); return; }
+      await db.from("quiz_bot_sessions").update({ secs_override: n || null }).eq("id", s.id);
+      await say(chat.id, n ? `⏱ Timer set to <b>${n}s</b> per question, from the next question.` : "⏱ Timer is back to automatic.");
       return;
     }
     case "/stop": {
@@ -279,19 +319,29 @@ async function onMyChatMember(u: any) {
 
 async function onCallback(cb: any) {
   const chat = cb.message?.chat, from = cb.from;
-  const [kind, code] = String(cb.data || "").split(":");
+  const [kind, code, extra] = String(cb.data || "").split(":");
   const answer = (text?: string) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: !!text }).catch(() => {});
-  if (!chat) { await answer(); return; }
+  if (kind === "noop" || !chat) { await answer(); return; }
   const uid = String(from.id), isPrivate = chat.type === "private";
   const z = await findQuiz(code, uid);
-  if (!z) { await answer("Quiz not found or not published."); return; }
-  if (kind === "lb") { await answer(); await sendLeaderboard(chat.id, z); return; }
-  if (kind === "pc" && isPrivate) { await answer(); await startSession(chat.id, chat.type, uid, z); return; }
+  if (!z) { await answer("Quiz not found."); return; }
+  const n = Number(extra), secs = n > 0 ? clampSecs(n) : 0;
+  if (kind === "lb") { await answer(); await sendLeaderboard(chat.id, z, !isPrivate); return; }
+  if (kind === "tm") { // timer buttons on the quiz card
+    if (!(await isAdmin(chat.id, chat.type, uid))) { await answer("Only group admins can change the timer."); return; }
+    await answer();
+    const { text, kb } = await cardContent(z, isPrivate, secs);
+    await tg("editMessageText", { chat_id: chat.id, message_id: cb.message.message_id, text, parse_mode: "HTML",
+      link_preview_options: { is_disabled: true }, reply_markup: { inline_keyboard: kb } }).catch(() => {});
+    return;
+  }
+  if (z.is_closed && (kind === "pc" || kind === "gs")) { await answer("🔒 This quiz is closed."); return; }
+  if (kind === "pc" && isPrivate) { await answer(); await startSession(chat.id, chat.type, uid, z, secs); return; }
   if (kind === "gs" && !isPrivate) {
     if (!(await isAdmin(chat.id, chat.type, uid))) { await answer("Only group admins can start the quiz."); return; }
     if (await runningSession(chat.id)) { await answer("A quiz is already running here. Admins can use /stop."); return; }
     await answer();
-    await startSession(chat.id, chat.type, uid, z);
+    await startSession(chat.id, chat.type, uid, z, secs);
     return;
   }
   await answer();
@@ -328,6 +378,7 @@ Deno.serve(async (req) => {
       });
       return json({ version: VERSION, telegram_says: await r.json() });
     }
+    if (q.get("cleanup")) return json({ version: VERSION, ...(await cleanup()) });
     if (q.get("check")) { // health check, shows no secrets
       const out: Record<string, unknown> = { version: VERSION, owner_set: !!OWNER, supabase_url_set: !!SB_URL };
       try {
