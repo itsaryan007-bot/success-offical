@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v8";
+const VERSION = "v9";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -244,7 +244,7 @@ async function finishSession(s: any) {
 
 // ---------- Telegram updates ----------
 async function isAdmin(chatId: number, chatType: string, userId: string) {
-  if (chatType === "private" || userId === OWNER) return true;
+  if (chatType === "private" || userId === OWNER || userId === "anonymous-admin") return true;
   try {
     const m = await tg("getChatMember", { chat_id: chatId, user_id: Number(userId) });
     return m.status === "creator" || m.status === "administrator";
@@ -255,12 +255,10 @@ const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
-  if (from?.username === "GroupAnonymousBot") {
-    await say(chat.id, "⚠️ You are posting as an <b>anonymous admin</b>, so I cannot see who you are. Turn off “Remain anonymous” in your admin settings, then send the command again.");
-    return;
-  }
-  if (!from || from.is_bot) return;
-  const uid = String(from.id), isPrivate = chat.type === "private";
+  // An anonymous group admin posts as "GroupAnonymousBot" with sender_chat = the group itself. Telegram only lets admins do that.
+  const anon = from?.username === "GroupAnonymousBot" && msg.sender_chat?.id === chat.id;
+  if (!anon && (!from || from.is_bot)) return;
+  const uid = anon ? "anonymous-admin" : String(from.id), isPrivate = chat.type === "private";
   const text = String(msg.text || "").trim();
   if (!text) return;
   if (!text.startsWith("/")) {

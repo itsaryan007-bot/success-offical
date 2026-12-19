@@ -28,13 +28,13 @@ function show(v){curView=v;document.querySelectorAll('.view').forEach(x=>x.hidde
 
 /* ---------- home: lists ---------- */
 function tab(t){
-  if(t==='home'){curTab='home';show('home');$('dashboard').hidden=false;['quizzes','mine','create'].forEach(n=>$('t-'+n).hidden=true);setActiveNav('home');return;}
+  if(t==='home'){curTab='home';show('home');$('dashboard').hidden=false;['quizzes','mine','create'].forEach(n=>$('t-'+n).hidden=true);setActiveNav('home');if(typeof refreshHome==='function')refreshHome();return;}
   $('dashboard').hidden=true;curTab=t;show('home');const section=t==='mine'?'mine':t;
   document.querySelectorAll('.tabs button').forEach(b=>b.classList.toggle('on',b.dataset.tab===section));
   ['quizzes','mine','create'].forEach(n=>$('t-'+n).hidden=n!==section);setActiveNav(t);
   if(t==='quizzes')loadQuizzes();if(t==='mine')loadLibrary();
 }
-function setActiveNav(t){document.querySelectorAll('.bottom-nav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));}
+function setActiveNav(t){document.querySelectorAll('.bottom-nav [data-tab]').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));const m=$('moreBtn');if(m)m.classList.toggle('active',t==='more');}
 
 /* ---------- click router: each file registers its own actions ---------- */
 const actions={};
