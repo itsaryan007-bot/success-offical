@@ -10,7 +10,12 @@ function markSeg(){
   document.querySelectorAll('[data-act="setlang"]').forEach(b=>b.classList.toggle('on',b.dataset.l===lang));
 }
 function showMore(){curTab='more';show('more');setActiveNav('more');markSeg()}
-function showGlbFull(){curTab='more';show('glb');setActiveNav('more');loadGlb('full')}
+function showGlbFull(){
+  curTab='more';show('glb');setActiveNav('more');
+  glbPeriod.full=glbPeriod.home; // opens on the period (Overall / 7 days / Today) selected on Home
+  document.querySelectorAll('[data-act="glbp"][data-t="full"]').forEach(b=>b.classList.toggle('on',b.dataset.p===glbPeriod.full));
+  loadGlb('full');
+}
 $('moreBtn').addEventListener('click',showMore);
 actions.showmore=showMore;
 actions.backmore=showMore;
