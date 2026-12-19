@@ -14,9 +14,13 @@ let glbPeriod={home:'all',full:'all'};
 const medal=r=>['🥇','🥈','🥉'][r-1]||r;
 const plural=(n,a,b)=>n===1?a:b;
 const emptyMsg=t=>`<p class="muted sm" style="padding:10px">${esc(t)}</p>`;
+const initialOf=n=>([...String(n||'?').trim()][0]||'?').toUpperCase();
+const avHTML=r=>`<span class="av"><b>${esc(initialOf(r.name))}</b>${r.avatar?`<img src="${esc(API+'?avatar='+encodeURIComponent(r.avatar))}" alt="" loading="lazy" onerror="this.remove()">`:''}</span>`;
+// one leaderboard row: rank, round profile picture, name, points
+const lbRow=(r,tap)=>`<div class="lb-row ${r.me?'me':''}"${tap?' data-act="glbfull" style="cursor:pointer"':''}><span class="rk">${medal(r.rank)}</span>${avHTML(r)}<span class="nm">${esc(r.name)}</span><b>${fmtNum(r.score)}</b></div>`;
 function glbRowsHTML(d,tap){
   if(!d.top.length)return emptyMsg('No results in this period yet. Attempt a quiz to appear here.');
-  return d.top.map(r=>`<div class="lb-row ${r.me?'me':''}"${tap?' data-act="glbfull" style="cursor:pointer"':''}><span class="rk">${medal(r.rank)}</span><span class="nm">${esc(r.name)}<small>${r.quizzes} ${plural(r.quizzes,'quiz','quizzes')}</small></span><b>${fmtNum(r.score)}</b></div>`).join('');
+  return d.top.map(r=>lbRow(r,tap)).join('');
 }
 function glbMeHTML(d){
   return d.my?`Your rank <b>#${d.my.rank}</b> of ${d.participants} · ${fmtNum(d.my.score)} marks · ${d.my.quizzes} ${plural(d.my.quizzes,'quiz','quizzes')}`

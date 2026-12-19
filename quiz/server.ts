@@ -31,6 +31,30 @@ async function verifyTelegram(initData: string, botToken: string) {
   try { return JSON.parse(params.get("user") || "{}"); } catch { return null; }
 }
 
+// ---------- avatars (round profile pictures on leaderboards) ----------
+async function hmacHex(key: string, msg: string) {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return [...new Uint8Array(await crypto.subtle.sign("HMAC", k, enc.encode(msg)))].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+const avatarToken = async (id: string, botToken: string) => `${id}.${(await hmacHex(botToken, "avatar:" + id)).slice(0, 20)}`;
+async function avatarResponse(token: string, botToken: string) {
+  const [id, sig] = token.split(".");
+  const miss = (age: number) => new Response("not found", { status: 404, headers: { ...cors, "Cache-Control": `public, max-age=${age}` } });
+  if (!/^\d+$/.test(id || "") || sig !== (await hmacHex(botToken, "avatar:" + id)).slice(0, 20)) return miss(0);
+  try {
+    const call = async (m: string, p: any) => (await fetch(`https://api.telegram.org/bot${botToken}/${m}`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(p) })).json();
+    const ph = await call("getUserProfilePhotos", { user_id: Number(id), limit: 1 });
+    const sizes = ph.result?.photos?.[0];
+    if (!sizes?.length) return miss(300); // no photo or hidden by the user: the app shows an initial instead
+    const f = await call("getFile", { file_id: sizes[0].file_id });
+    const img = await fetch(`https://api.telegram.org/file/bot${botToken}/${f.result.file_path}`);
+    if (!img.ok) return miss(300);
+    return new Response(img.body, { headers: { ...cors, "Content-Type": img.headers.get("content-type") || "image/jpeg", "Cache-Control": "public, max-age=3600" } });
+  } catch (_) { return miss(300); }
+}
+
 // ---------- helpers ----------
 const KEYS = ["A", "B", "C", "D"];
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -53,7 +77,7 @@ const modeOf = (z: any, qs: any[]) =>
 const deadline = (a: any, z: any) =>
   Number(z.duration_seconds) > 0 ? Date.parse(a.started_at) + Number(z.duration_seconds) * 1000 : null;
 
-type Ctx = { db: any; user: any; tid: string; isOwner: boolean };
+type Ctx = { db: any; user: any; tid: string; isOwner: boolean; botToken: string };
 const canManage = (c: Ctx, z: any) => c.isOwner || String(z.creator_telegram_id) === c.tid;
 
 async function getQuiz(db: any, id: any) {
@@ -105,8 +129,9 @@ async function createQuiz(c: Ctx, body: any, ownerId: string) {
   const code = crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
   const { data: created, error: createError } = await c.db.from("quiz_quizzes").insert({
     title: String(quiz.title).slice(0, 180), creator_telegram_id: c.tid, quiz_code: code,
-    duration_seconds: Number(quiz.duration_seconds) || 0, marks_per_question: num(quiz.marks_per_question, 1),
-    negative_marks: num(quiz.negative_marks, 0), shuffle_questions: !!quiz.shuffle_questions,
+    duration_seconds: c.isOwner ? Math.min(21600, Math.max(0, Math.round(num(quiz.duration_seconds, 0)))) : 0, // total time: owner only
+    marks_per_question: 2, // fixed for every quiz: +2 / -0.5
+    negative_marks: 0.5, shuffle_questions: !!quiz.shuffle_questions,
     shuffle_options: !!quiz.shuffle_options, show_results: quiz.show_results !== false, status: "draft",
   }).select("id,title,quiz_code").single();
   if (createError) throw createError;
@@ -117,9 +142,9 @@ async function createQuiz(c: Ctx, body: any, ownerId: string) {
     question_image_url: q.question_image_url || null, option_a_image_url: q.option_a_image_url || null,
     option_b_image_url: q.option_b_image_url || null, option_c_image_url: q.option_c_image_url || null,
     option_d_image_url: q.option_d_image_url || null, subject: q.subject || null, chapter: q.chapter || null,
-    difficulty: q.difficulty || null, marks: num(q.marks, num(quiz.marks_per_question, 1)),
-    negative_marks: num(q.negative_marks, num(quiz.negative_marks, 0)),
-    time_limit_seconds: q.time_limit_seconds || null,
+    difficulty: q.difficulty || null, marks: 2,
+    negative_marks: 0.5,
+    time_limit_seconds: Math.min(120, Math.max(10, Math.round(num(q.time_limit_seconds, 30)))),
   }));
   const { error: questionError } = await c.db.from("quiz_questions").insert(rows);
   if (questionError) {
@@ -371,10 +396,10 @@ async function leaderboard(c: Ctx, body: any) {
   const pos = rows.findIndex((r) => r.telegram_id === c.tid);
   return json({
     ok: true, hidden: false, title: z.title, participants: rows.length, my_rank: pos >= 0 ? pos + 1 : null,
-    top: rows.slice(0, 25).map((r, i) => ({
-      rank: i + 1, name: r.display_name || "Learner", score: Number(r.score),
+    top: await Promise.all(rows.slice(0, 25).map(async (r, i) => ({
+      rank: i + 1, name: r.display_name || "Learner", avatar: await avatarToken(r.telegram_id, c.botToken), score: Number(r.score),
       time_taken_seconds: r.time_taken_seconds, me: r.telegram_id === c.tid,
-    })),
+    }))),
   });
 }
 
@@ -433,14 +458,30 @@ async function globalLeaderboard(c: Ctx, body: any) {
   const pos = board.findIndex((u) => u.id === c.tid);
   return json({
     ok: true, period, participants: board.length,
-    top: board.slice(0, 20).map((u, i) => ({ rank: i + 1, name: u.name, score: u.score, quizzes: u.quizzes, me: u.id === c.tid })),
+    top: await Promise.all(board.slice(0, 20).map(async (u, i) => ({ rank: i + 1, name: u.name, avatar: await avatarToken(u.id, c.botToken), score: u.score, quizzes: u.quizzes, me: u.id === c.tid }))),
     my: pos >= 0 ? { rank: pos + 1, score: board[pos].score, quizzes: board[pos].quizzes } : null,
   });
+}
+
+const TEMPLATE_BASE = "https://raw.githubusercontent.com/itsaryan007-bot/success-offical/main/quiz/";
+async function sendTemplate(c: Ctx, body: any) {
+  const file = body.kind === "txt" ? "EDGE_QUIZES_Template.txt" : "EDGE_QUIZES_Template.xlsx";
+  const r = await fetch(`https://api.telegram.org/bot${c.botToken}/sendDocument`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chat_id: Number(c.tid), document: TEMPLATE_BASE + file, caption: "📄 EDGE QUIZES template. Fill it in, then import it in the Create tab." }),
+  });
+  const j = await r.json();
+  if (!j.ok) throw new HttpError("Could not send the template. Open @EdgeQuiz_bot, press Start once and try again.", 400);
+  return json({ ok: true });
 }
 
 // ---------- entry ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method === "GET") { // round profile picture for a leaderboard row: ?avatar=<signed token>
+    const a = new URL(req.url).searchParams.get("avatar"), bt = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
+    if (a && bt) return await avatarResponse(a, bt);
+  }
   if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
   try {
     const body = await req.json();
@@ -451,13 +492,15 @@ Deno.serve(async (req) => {
     if (!botToken || !ownerId || !supabaseUrl || !serviceKey) return json({ error: "Server secrets are not configured" }, 500);
     const user = await verifyTelegram(String(body.initData || ""), botToken);
     if (!user?.id) return json({ error: "Telegram authentication failed. Open the app from Telegram." }, 401);
-    const c: Ctx = { db: createClient(supabaseUrl, serviceKey), user, tid: String(user.id), isOwner: String(user.id) === String(ownerId) };
+    const c: Ctx = { db: createClient(supabaseUrl, serviceKey), user, tid: String(user.id), isOwner: String(user.id) === String(ownerId), botToken };
     switch (body.action || "create") { // no action = old create request, still works
       case "create": return await createQuiz(c, body, ownerId);
       case "list": return await listQuizzes(c, body);
       case "mine": return await myQuizzes(c);
       case "publish": return await publishQuiz(c, body);
       case "close": return await closeQuiz(c, body);
+      case "whoami": return json({ ok: true, is_owner: c.isOwner });
+      case "send_template": return await sendTemplate(c, body);
       case "resume_list": return await resumeList(c);
       case "global_leaderboard": return await globalLeaderboard(c, body);
       case "delete": return await deleteQuiz(c, body);

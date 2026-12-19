@@ -159,7 +159,7 @@ async function showLb(id){
     const d=await api('leaderboard',{quiz_id:id,code:quizMap[id]?.code});
     $('v-lb').innerHTML=`<div class="card"><h2>🏆 ${esc(d.title)}</h2>${d.hidden?'<p class="muted">The creator has hidden results and the leaderboard for this quiz.</p>':
       d.top.length?`<p class="muted">${d.participants} learner(s)${d.my_rank?` · You are #${d.my_rank}`:''}. Best attempt per learner.</p>
-      <table><tr><th>#</th><th>Name</th><th>Score</th><th>Time</th></tr>${d.top.map(r=>`<tr class="${r.me?'me':''}"><td>${r.rank}</td><td>${esc(r.name)}</td><td>${fmtNum(r.score)}</td><td>${fmtTime(r.time_taken_seconds)}</td></tr>`).join('')}</table>`:
+      <div class="lb-list" style="max-height:none">${d.top.map(r=>lbRow(r,false)).join('')}</div>`:
       '<p class="muted">No submitted attempts yet. Be the first!</p>'}
     <button class="btn secondary" data-act="home">Back</button></div>`;
   }catch(e){$('v-lb').innerHTML=`<div class="card">${esc(e.message)}<br><button class="btn secondary" data-act="home">Back</button></div>`}

@@ -5,7 +5,7 @@
 <title>EDGE QUIZES</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="style.css?v=4">
+<link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 <div id="splash" class="splash"><img src="splash.png" alt="EDGE QUIZES logo"><h1>EDGE QUIZES</h1><p>THINK <i>✦</i> SOLVE <i>✦</i> GROW</p><div class="loading-track"><span id="loadProgress" style="width:8%"></span></div><small id="loadLabel">Loading your learning space…</small></div>
@@ -51,21 +51,22 @@
     <section class="card">
       <h2>1. Quiz details</h2>
       <label>Quiz title *</label><input id="title" placeholder="e.g. SSC CGL Mock Test 01">
+      <div id="durWrap" hidden><label>Total quiz time in the Mini App (minutes) · owner only. 0 = use the time per question</label><input id="duration" type="number" min="0" max="360" value="0"></div>
       <div class="row">
-        <div><label>Total duration (minutes, 0 = no overall timer)</label><input id="duration" type="number" min="0" value="60"></div>
-        <div><label>Marks per question</label><input id="marks" type="number" step="0.25" value="2"></div>
-        <div><label>Negative marks</label><input id="negative" type="number" step="0.25" value="0.5"></div>
+        <div><label>Time per question (seconds)</label><input id="timePerQ" type="number" min="10" max="120" value="30"></div>
         <div><label>Result visibility</label><select id="results"><option value="true">Show results</option><option value="false">Hide results</option></select></div>
       </div>
+      <p class="muted sm">Marking is the same for every quiz: <b>+2</b> for a correct answer, <b>−0.5</b> for a wrong one, 0 if skipped. Every question gets the same time (10–120 s). The bot and groups always use the time per question.</p>
       <div class="row"><label><input id="shuffleQ" type="checkbox" style="width:auto"> Shuffle questions</label><label><input id="shuffleO" type="checkbox" style="width:auto"> Shuffle options</label></div>
     </section>
     <section class="card">
       <h2>2. Import questions (Excel or TXT)</h2>
-      <p class="muted">One question per row, all sheets are read. Required headers: Question (English), Option A, Option B, Option C, Option D, Correct Answer. Optional: Question (Hindi), explanations, image URLs, Subject, Chapter, Difficulty, Marks, Negative Marks, Time Limit (Seconds).</p>
+      <p class="muted">One question per row, all sheets are read. Required headers: Question (English), Option A, Option B, Option C, Option D, Correct Answer. Optional: Question (Hindi), explanations, image URLs, Subject, Chapter, Difficulty.</p>
       <input id="file" type="file" accept=".xlsx,.xls,.csv,.txt">
-      <button class="btn secondary" id="sample">Download sample Excel template</button>
-      <button class="btn secondary" id="sampleTxt">Download sample TXT template</button>
-      <p class="muted sm">TXT format: one question per block, blank line between questions. Lines: <b>Q:</b> question, <b>A) B) C) D)</b> options, <b>Ans:</b> A/B/C/D, optional <b>Exp:</b>, <b>Hindi:</b>, <b>Subject:</b>, <b>Chapter:</b>, <b>Level:</b>, <b>Marks:</b>, <b>Neg:</b>, <b>Time:</b> (seconds), <b>Image:</b> (link).</p>
+      <button class="btn secondary" id="sample">Get Excel template</button>
+      <button class="btn secondary" id="sampleTxt">Get TXT template</button>
+      <p class="muted sm">The template is sent to you in Telegram, in your chat with the bot. Open it there, fill it in and import it here.</p></button>
+      <p class="muted sm">TXT format: one question per block, blank line between questions. Lines: <b>Q:</b> question, <b>A) B) C) D)</b> options, <b>Ans:</b> A/B/C/D, optional <b>Exp:</b>, <b>Hindi:</b>, <b>Subject:</b>, <b>Chapter:</b>, <b>Level:</b>, <b>Image:</b> (link).</p>
       <div id="importStatus" class="muted"></div>
     </section>
     <section class="card">
@@ -114,11 +115,11 @@
 <button data-tab="create"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 7v10M7 12h10"/></svg>CREATE</button>
 <button id="moreBtn"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>MORE</button></nav>
 
-<script src="core.js?v=4"></script>
-<script src="home.js?v=4"></script>
-<script src="quizzes.js?v=4"></script>
-<script src="library.js?v=4"></script>
-<script src="create.js?v=4"></script>
-<script src="more.js?v=4"></script>
+<script src="core.js?v=6"></script>
+<script src="home.js?v=6"></script>
+<script src="quizzes.js?v=6"></script>
+<script src="library.js?v=6"></script>
+<script src="create.js?v=6"></script>
+<script src="more.js?v=6"></script>
 <script>boot();</script>
 </body></html>

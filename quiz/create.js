@@ -11,8 +11,7 @@ function normalizeRow(r){
   correct_answer:s('correct_answer').toUpperCase(),explanation_en:s('explanation_en'),explanation_hi:s('explanation_hi'),
   question_image_url:s('question_image_url'),option_a_image_url:s('option_a_image_url'),option_b_image_url:s('option_b_image_url'),option_c_image_url:s('option_c_image_url'),option_d_image_url:s('option_d_image_url'),
   subject:s('subject'),chapter:s('chapter'),difficulty:s('difficulty'),
-  marks:numOr(o.marks,numOr($('marks').value,1)),negative_marks:numOr(o.negative_marks,numOr($('negative').value,0)),
-  time_limit_seconds:hasVal(o.time_limit_seconds)?Number(o.time_limit_seconds):null};
+  marks:2,negative_marks:0.5,time_limit_seconds:null}; // marking is fixed (+2 / -0.5); time is set per quiz
 }
 const isBad=q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer);
 /* ---------- TXT import ---------- */
@@ -40,8 +39,7 @@ function parseTxt(text){
       correct_answer:ans,explanation_en:o.exp.join('\n').trim(),explanation_hi:o.expHi.join('\n').trim(),
       question_image_url:g('image'),option_a_image_url:'',option_b_image_url:'',option_c_image_url:'',option_d_image_url:'',
       subject:g('subject'),chapter:g('chapter'),difficulty:g('level')||g('difficulty'),
-      marks:numOr(g('marks'),numOr($('marks').value,1)),negative_marks:numOr(g('neg')||g('negative'),numOr($('negative').value,0)),
-      time_limit_seconds:hasVal(g('time'))?Number(g('time')):null});
+      marks:2,negative_marks:0.5,time_limit_seconds:null});
   }
   return out;
 }
@@ -60,45 +58,31 @@ $('file').addEventListener('change',async e=>{
     renderPreview();
   }catch(err){$('importStatus').textContent='Could not read file: '+err.message}
 });
-$('sampleTxt').onclick=()=>{
-  const t=`Q: What is 2 + 2?
-A) 3
-B) 4
-C) 5
-D) 6
-Ans: B
-Exp: Two plus two equals four.
-Hindi: 2 + 2 कितना है?
-Subject: Maths
-Marks: 2
-Neg: 0.5
-Time: 30
-
-Q: Capital of India?
-A) Mumbai
-B) Delhi
-C) Chennai
-D) Kolkata
-Ans: B
-`;
-  const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([t],{type:'text/plain'}));a.download='EDGE_QUIZES_Template.txt';a.click();
-};
-function renderPreview(){
-  $('count').textContent=questions.length+' loaded';
-  $('preview').innerHTML=questions.length?questions.slice(0,8).map((q,i)=>`<div class="question"><div class="qtitle">${i+1}. ${esc(q.question_en)}</div><small>A. ${esc(q.option_a)} · B. ${esc(q.option_b)} · C. ${esc(q.option_c)} · D. ${esc(q.option_d)} · Answer: ${esc(q.correct_answer)}</small></div>`).join('')+(questions.length>8?`<p class="muted">And ${questions.length-8} more…</p>`:''):'No valid questions loaded.';
+/* ---------- templates: direct download popup inside Telegram (files live in the same folder as this page) ---------- */
+async function sendTemplateToChat(kind,file){ // backup for old Telegram versions: the bot sends the file to your chat
+  try{await api('send_template',{kind});notify('Template sent! Open your chat with @EdgeQuiz_bot to download it.')}
+  catch(e){openExternal(new URL(file,location.href).href)}
 }
-$('sample').onclick=()=>{
-  const sample=[{"Question (English)":"What is 2 + 2?","Question (Hindi)":"2 + 2 कितना है?","Option A":"3","Option B":"4","Option C":"5","Option D":"6","Correct Answer":"B","Explanation (English)":"Two plus two equals four.","Subject":"Maths","Chapter":"Arithmetic","Difficulty":"Easy","Marks":2,"Negative Marks":0.5}];
-  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,XLSX.utils.json_to_sheet(sample),'Questions');XLSX.writeFile(wb,'EDGE_QUIZES_Template.xlsx');
-};
+function getTemplate(kind){
+  const file=kind==='txt'?'EDGE_QUIZES_Template.txt':'EDGE_QUIZES_Template.xlsx';
+  const url=new URL(file,location.href).href;
+  if(tg?.downloadFile&&(!tg.isVersionAtLeast||tg.isVersionAtLeast('8.0'))){
+    try{tg.downloadFile({url,file_name:file});return}catch(e){}
+  }
+  sendTemplateToChat(kind,file);
+}
+$('sample').onclick=()=>getTemplate('xlsx');
+$('sampleTxt').onclick=()=>getTemplate('txt');
 $('create').onclick=async()=>{
   const status=$('status');
   if(!initData){status.textContent='Please open this Mini App from your Telegram bot first.';return}
   if(!$('title').value.trim()){status.textContent='Enter a quiz title.';return}
   if(!questions.length){status.textContent='Import an Excel or TXT file with at least one question.';return}
   if(questions.find(isBad)){status.textContent='Some questions have missing options or an invalid Correct Answer. Use A, B, C or D.';return}
-  const quiz={title:$('title').value.trim(),duration_seconds:Number(numOr($('duration').value,0))*60,marks_per_question:numOr($('marks').value,1),negative_marks:numOr($('negative').value,0),
+  const quiz={title:$('title').value.trim(),duration_seconds:isOwner?Math.max(0,Math.round(Number($('duration').value)||0))*60:0,marks_per_question:2,negative_marks:0.5,
     shuffle_questions:$('shuffleQ').checked,shuffle_options:$('shuffleO').checked,show_results:$('results').value==='true'};
+  const secs=Math.min(120,Math.max(10,Math.round(Number($('timePerQ').value)||30)));
+  questions.forEach(q=>{q.time_limit_seconds=secs;q.marks=2;q.negative_marks=0.5}); // same time for every question, fixed marking
   const btn=$('create');btn.disabled=true;status.textContent='Creating quiz…';
   try{
     const j=await api('create',{quiz,questions});

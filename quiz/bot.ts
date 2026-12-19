@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v9";
+const VERSION = "v11";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -69,9 +69,8 @@ async function cardContent(z: any, isPrivate: boolean, secs: number) {
   ];
   const kb = isPrivate
     ? [timerRow, [{ text: "▶️ Play here in chat", callback_data: `pc:${code}:${secs}` }],
-       [{ text: "📱 Open in Mini App", web_app: { url: `${MINI}?code=${code}` } }],
-       [{ text: "🏆 Leaderboard", callback_data: `lb:${code}` }]]
-    : [timerRow, [{ text: "▶️ Start quiz", callback_data: `gs:${code}:${secs}` }], [{ text: "🏆 Group leaderboard", callback_data: `lb:${code}` }]];
+       [{ text: "📱 Open in Mini App", web_app: { url: `${MINI}?code=${code}` } }]]
+    : [timerRow, [{ text: "▶️ Start quiz", callback_data: `gs:${code}:${secs}` }]];
   return { text, kb };
 }
 
@@ -175,7 +174,7 @@ async function sendQuestionInner(s: any, i: number) {
   });
   const pollId = poll.poll.id;
   await db.from("quiz_bot_polls").insert({ poll_id: pollId, session_id: s.id, question_id: String(qid), q_index: i, correct_option: correct });
-  await db.from("quiz_bot_sessions").update({ idx: i, current_poll_id: pollId }).eq("id", s.id);
+  await db.from("quiz_bot_sessions").update({ idx: i, current_poll_id: pollId, current_msg_id: poll.message_id }).eq("id", s.id);
   // Serverless: wake up again when the timer ends and move to the next question.
   const wake = (async () => {
     await sleep((secs + 2) * 1000);
@@ -251,7 +250,7 @@ async function isAdmin(chatId: number, chatType: string, userId: string) {
   } catch (_) { return false; }
 }
 
-const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (admins)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
+const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (anyone in private chat, admins in groups)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
@@ -301,6 +300,8 @@ async function onMessage(msg: any) {
       const s = await runningSession(chat.id);
       if (!s) { await say(chat.id, "No quiz is running here."); return; }
       if (!(await isAdmin(chat.id, chat.type, uid))) { await say(chat.id, "Only group admins can stop the quiz."); return; }
+      if (s.current_msg_id) await tg("stopPoll", { chat_id: chat.id, message_id: s.current_msg_id }).catch(() => {});
+      await say(chat.id, "🛑 Quiz stopped.");
       await finishSession(s);
       return;
     }

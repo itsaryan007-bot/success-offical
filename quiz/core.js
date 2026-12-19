@@ -6,6 +6,7 @@ const initData=tg?.initData||'';
 const user=tg?.initDataUnsafe?.user;
 const startParam=(tg?.initDataUnsafe?.start_param||new URLSearchParams(location.search).get('code')||'').replace(/^quiz_/i,'');
 const BOT='EdgeQuiz_bot';
+let isOwner=false; // set from the server (whoami); only the owner gets the total-time option
 const linkBot=c=>`https://t.me/${BOT}?start=${c}`, linkGroup=c=>`https://t.me/${BOT}?startgroup=${c}`;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -47,4 +48,4 @@ actions.home=()=>{cur.timer&&clearInterval(cur.timer);tab(curTab==='mine'?'mine'
 
 /* ---------- boot (called once after every file has loaded) ---------- */
 async function boot(){let deep=null;if(initData&&startParam){try{deep=(await api('list',{code:startParam})).quizzes[0]||null}catch(e){}}
-tab('home');if(initData){try{const d=await api('list');updatePublishedCount(d.quizzes?.length||0)}catch(e){}}finishSplash();if(deep){quizMap[deep.id]=deep;showIntro(deep)}}
+tab('home');if(initData){try{isOwner=!!(await api('whoami')).is_owner;$('durWrap').hidden=!isOwner}catch(e){}try{const d=await api('list');updatePublishedCount(d.quizzes?.length||0)}catch(e){}}finishSplash();if(deep){quizMap[deep.id]=deep;showIntro(deep)}}

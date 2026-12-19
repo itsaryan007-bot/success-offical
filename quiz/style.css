@@ -109,3 +109,37 @@ body.light{background:var(--bg)}.light .app-header,.light .bottom-nav{background
 .tg-row b{display:block;font-size:15px}.tg-row small{color:var(--muted);font-size:12px}
 .tg-ic{width:42px;height:42px;border-radius:12px;background:rgba(169,92,255,.18);color:var(--blue);display:flex;align-items:center;justify-content:center;font-weight:800;font-size:13px;flex:none}
 .tg-row i{margin-left:auto;font-style:normal;font-weight:800;font-size:12px;background:var(--blue);color:#fff;border-radius:999px;padding:9px 16px;flex:none}
+.plink{background:none;border:0;color:var(--blue);padding:0;font:inherit;font-size:11px;cursor:pointer}
+
+/* ---- round profile picture in leaderboards ---- */
+.av{position:relative;width:38px;height:38px;border-radius:50%;background:linear-gradient(135deg,#6e2bd6,#a95cff);color:#fff;display:inline-flex;align-items:center;justify-content:center;font-weight:800;font-size:15px;overflow:hidden;flex:none}
+.av img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.lb-row .nm{font-weight:600}
+
+/* ---- Light theme fixes: buttons, inputs, chips, options, review ---- */
+.light header{background:#fff}
+.light input,.light select,.light textarea{background:#faf6ff;color:var(--text);border-color:var(--line)}
+.light .btn,.light .tabs button.on,.light .lb-tabs button.on,.light .seg button.on{color:#fff}
+.light .btn.secondary,.light .chip{background:#efe4fb;color:#4a1d7d}
+.light .btn:disabled{opacity:.45}
+.light .home-card.promo .btn{background:#fff;color:#4c1d95}
+.light .pill{background:#efe4fb;color:#5b2a99}
+.light .pill.ok,.light .pill.correct{background:#dcf5e8;color:#15803d}
+.light .pill.wrong{background:#fde2e4;color:#b91c1c}
+.light .pill.unanswered{background:#fdf1d3;color:#92600a}
+.light .stats div{background:#faf6ff}
+.light .stats .g b{color:#15803d}.light .stats .r b{color:#b91c1c}
+.light .bar{background:#fff}
+.light .prog{background:#e8dcf5}
+.light .opt{background:#faf6ff}
+.light .opt.sel{background:#eadcff;border-color:var(--blue)}
+.light .k{background:#e8dcf5;color:#4a1d7d}
+.light .opt.sel .k{background:var(--blue);color:#fff}
+.light .grid button{background:#faf6ff}
+.light .grid button.done{background:#eadcff;border-color:var(--blue)}
+.light .ro{background:#faf6ff}
+.light .ro.right{background:#dcf5e8;border-color:#16a34a}
+.light .ro.wrong{background:#fde2e4;border-color:#dc2626}
+.light .exp{background:#f3ebfc;color:#3b2a52}
+.light tr.me td,.light .lb-row.me,.light .lb-me{background:#eadcff}
+.light .tg-ic{background:#eadcff}
