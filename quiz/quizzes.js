@@ -1,5 +1,18 @@
 /* quizzes.js - QUIZES button: published list, instructions, attempt, result, review, leaderboard */
-const loadQuizzes=()=>loadList('quizzes','list');
+let quizCat='english',lastQuizzes=[];
+async function loadQuizzes(){ // QUIZES tab: two sections, English and General Awareness
+  const box=$('t-quizzes');
+  if(!initData){box.innerHTML='<div class="card">Open this page inside Telegram from @EdgeQuiz_bot to continue.</div>';finishSplash();return}
+  box.innerHTML='<div class="card muted">Loading…</div>';
+  try{const d=await api('list');lastQuizzes=d.quizzes;updatePublishedCount(d.quizzes.length);renderQuizzes()}
+  catch(e){box.innerHTML=`<div class="card">Could not load quizzes: ${esc(e.message)}</div>`}finally{finishSplash()}
+}
+function renderQuizzes(){
+  const inCat=c=>lastQuizzes.filter(x=>(x.category||'english')===c),items=inCat(quizCat);
+  $('t-quizzes').innerHTML=`<div class="lb-tabs">${Object.keys(CATS).map(c=>`<button class="${c===quizCat?'on':''}" data-act="qcat" data-c="${c}">${CATS[c]} (${inCat(c).length})</button>`).join('')}</div>`+
+    (items.length?items.map(x=>card(x,false)).join(''):`<div class="card muted">No ${CATS[quizCat]} quizzes yet.</div>`);
+}
+actions.qcat=d=>{quizCat=d.c;renderQuizzes()};
 
 async function loadList(el,action){
   const box=$('t-'+el);
@@ -17,7 +30,7 @@ function card(q,mine){
   const id=esc(q.id);
   return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${q.is_closed?'<span class="pill wrong">🔒 Closed</span>':mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':(q.is_owner?'Draft':'Private')}</span>`:''}</div>
   <p class="muted">${q.question_count} questions · ${dur}${q.best_score!=null?` · Best score ${fmtNum(q.best_score)}`:''}</p>
-  ${q.in_progress?`<button class="btn sm" data-act="resume" data-id="${id}" data-code="${esc(q.code)}" data-title="${esc(q.title)}">▶️ Resume · ${q.in_progress.answered}/${q.question_count}${q.in_progress.remaining_seconds!=null?' · '+fmtTime(q.in_progress.remaining_seconds)+' left':''}</button>`:`<button class="btn sm" data-act="intro" data-id="${id}" ${q.is_closed&&!q.can_manage?'disabled':''}>${q.attempts?'Retake':'Start'}</button>`}
+  ${q.in_progress?`<button class="btn sm" data-act="resume" data-id="${id}" data-code="${esc(q.code)}" data-title="${esc(q.title)}">${q.in_progress.paused?'⏸ Paused · Resume':'▶️ Resume'} · ${q.in_progress.answered}/${q.question_count}${q.in_progress.remaining_seconds!=null?' · '+fmtTime(q.in_progress.remaining_seconds)+' left':''}</button>`:`<button class="btn sm" data-act="intro" data-id="${id}" ${q.is_closed&&!q.can_manage?'disabled':''}>${q.attempts?'Retake':'Start'}</button>`}
   ${q.last_attempt_id?`<button class="btn sm secondary" data-act="last" data-att="${esc(q.last_attempt_id)}">Last result</button>`:''}
   <button class="btn sm secondary" data-act="lb" data-id="${id}">Leaderboard</button>
   <button class="btn sm secondary" data-act="share" data-id="${id}">📤 Share</button>
@@ -64,7 +77,7 @@ function renderQ(){
   const text=(lang==='hi'&&q.question_hi)?q.question_hi:q.question_en;
   const last=cur.idx===total-1,perq=cur.mode==='perq';
   $('v-attempt').innerHTML=`<div class="bar">
-  <div class="barrow"><b>${esc(cur.title)}</b><button class="chip" data-act="lang">${lang==='en'?'हिंदी':'English'}</button></div>
+  <div class="barrow"><b>${esc(cur.title)}</b><span class="chips"><button class="chip" data-act="pause">⏸ Pause</button><button class="chip" data-act="lang">${lang==='en'?'हिंदी':'English'}</button></span></div>
   <div class="barrow"><span>Question ${cur.idx+1} of ${total} · ${answered} answered</span><span id="timer" class="timer"></span></div>
   <div class="prog"><i style="width:${(cur.idx+1)/total*100}%"></i></div></div>
   <div class="card">
@@ -96,9 +109,8 @@ function pick(key){
   api('answer',{attempt_id:cur.att,question_id:q.id,selected:key}).then(r=>{if(r.expired&&!cur.done)submit(true)}).catch(()=>{});
 }
 function openPalette(){
-  $('palette').innerHTML=`<div><h2>Questions</h2><p class="muted sm">Highlighted = answered. Outlined = current.</p>
-  <div class="grid">${cur.qs.map((q,i)=>`<button data-act="goto" data-i="${i}" class="${cur.ans[q.id]?'done':''} ${i===cur.idx?'now':''}">${i+1}</button>`).join('')}</div>
-  <button class="btn secondary" data-act="closepal" style="width:100%">Close</button></div>`;
+  $('palette').innerHTML=sheetHTML('Questions',`<p class="muted sm">Highlighted = answered. Outlined = current.</p>
+  <div class="grid">${cur.qs.map((q,i)=>`<button data-act="goto" data-i="${i}" class="${cur.ans[q.id]?'done':''} ${i===cur.idx?'now':''}">${i+1}</button>`).join('')}</div>`);
   $('palette').hidden=false;
 }
 async function submit(auto){
@@ -188,3 +200,16 @@ async function resumeQuiz(info){
   catch(e){notify(e.message)}
 }
 actions.resume=d=>resumeQuiz({id:d.id,code:d.code,title:d.title});
+
+/* pause: the clock is frozen on the server and the quiz can be continued from the Mini App or the bot (/resume) */
+async function pauseQuiz(){
+  if(cur.busy||cur.done)return;
+  cur.busy=true;clearInterval(cur.timer);$('palette').hidden=true;
+  try{await api('pause',{attempt_id:cur.att,answers:cur.ans})}
+  catch(e){cur.busy=false;cur.timer=setInterval(tick,500);notify('Could not pause: '+e.message);return}
+  cur.done=true;
+  $('v-attempt').innerHTML=`<div class="card center"><h2>⏸ Quiz paused</h2><p class="muted">Your time is stopped. Continue any time from here, the Quizzes list, Home, or the bot with /resume.</p>
+  <button class="btn" data-act="resumeq">▶️ Resume now</button><button class="btn secondary" data-act="home">Back to quizzes</button></div>`;
+}
+actions.pause=()=>pauseQuiz();
+actions.resumeq=()=>{const i=cur.quiz;if(i)resumeQuiz(i);else tab('quizzes')};

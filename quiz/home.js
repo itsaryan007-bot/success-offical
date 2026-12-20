@@ -37,7 +37,7 @@ async function loadResume(){
   const box=$('resumeCard');box.innerHTML='';if(!initData)return;
   try{
     const d=await api('resume_list');
-    box.innerHTML=(d.items||[]).map(r=>`<div class="home-card resume"><span class="eyebrow">CONTINUE WHERE YOU LEFT</span><h3>${esc(r.title)}</h3>
+    box.innerHTML=(d.items||[]).map(r=>`<div class="home-card resume"><span class="eyebrow">${r.paused?'PAUSED · TAP TO CONTINUE':'CONTINUE WHERE YOU LEFT'}</span><h3>${esc(r.title)}</h3>
       <p class="muted">${r.answered}/${r.total} answered${r.remaining_seconds!=null?' · '+fmtTime(r.remaining_seconds)+' left':''}</p>
       <button class="btn" data-act="resume" data-id="${esc(r.quiz_id)}" data-code="${esc(r.code)}" data-title="${esc(r.title)}">▶️ Resume quiz</button></div>`).join('');
   }catch(e){}

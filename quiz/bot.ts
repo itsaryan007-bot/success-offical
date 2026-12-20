@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v11";
+const VERSION = "v12";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -30,6 +30,9 @@ const shuffle = <T,>(a: T[]) => {
 };
 const effMarks = (q: any, z: any) => num(q?.marks, num(z?.marks_per_question, 1));
 const effNeg = (q: any, z: any) => num(q?.negative_marks, num(z?.negative_marks, 0));
+// Same clock rules as the Mini App: a paused attempt keeps its remaining time.
+const effStart = (a: any) => Date.parse(a.started_at) + (a.paused_at ? Date.now() - Date.parse(a.paused_at) : 0);
+const attemptDeadline = (a: any, z: any) => (Number(z.duration_seconds) > 0 ? effStart(a) + Number(z.duration_seconds) * 1000 : null);
 
 async function tg(method: string, params: Record<string, unknown>) {
   const r = await fetch(`https://api.telegram.org/bot${TOKEN}/${method}`, {
@@ -100,7 +103,7 @@ async function cleanup() {
   const stuck = await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString() })
     .eq("status", "running").lt("started_at", new Date(Date.now() - 3 * 3600e3).toISOString()).select("id");
   const old = await db.from("quiz_bot_sessions").delete()
-    .eq("status", "finished").lt("started_at", new Date(Date.now() - 3 * 86400e3).toISOString()).select("id");
+    .in("status", ["finished", "paused"]).lt("started_at", new Date(Date.now() - 3 * 86400e3).toISOString()).select("id");
   return { stuck_sessions_closed: stuck.data?.length ?? 0, old_sessions_deleted: old.data?.length ?? 0 };
 }
 
@@ -112,11 +115,91 @@ async function runningSession(chatId: number) {
   return data?.[0] ?? null;
 }
 
-async function startSession(chatId: number, chatType: string, userId: string, z: any, secs = 0) {
+// A private-chat quiz is a normal attempt in quiz_attempts / quiz_answers, so the Mini App and the bot share one data set.
+async function openAttempt(userId: string, quizId: any) {
+  const { data } = await db.from("quiz_attempts").select("*").eq("quiz_id", String(quizId)).eq("telegram_id", userId)
+    .eq("status", "in_progress").order("started_at", { ascending: false }).limit(1);
+  return data?.[0] ?? null;
+}
+async function unpause(a: any) {
+  if (!a.paused_at) return a;
+  const ns = new Date(effStart(a)).toISOString();
+  await db.from("quiz_attempts").update({ started_at: ns, paused_at: null }).eq("id", a.id);
+  return { ...a, started_at: ns, paused_at: null };
+}
+async function newAttempt(z: any, userId: string, name: string) {
+  const { data: qs } = await db.from("quiz_questions").select("id").eq("quiz_id", z.id).order("question_number");
+  const ids = (qs || []).map((q: any) => String(q.id));
+  if (!ids.length) return null;
+  const layout = { q: z.shuffle_questions ? shuffle(ids) : ids, o: Object.fromEntries(ids.map((id) => [id, z.shuffle_options ? shuffle(KEYS) : KEYS])) };
+  const { data, error } = await db.from("quiz_attempts").insert({ quiz_id: String(z.id), telegram_id: userId, display_name: name, source: "bot", layout }).select("*").single();
+  if (error) throw error;
+  return data;
+}
+async function finalizeAttempt(a: any, z: any) {
+  if (a.status === "submitted") return a;
+  const { data: qs } = await db.from("quiz_questions").select("id,correct_answer,marks,negative_marks").eq("quiz_id", z.id);
+  const { data: ans } = await db.from("quiz_answers").select("question_id,selected_option").eq("attempt_id", a.id);
+  const sel = new Map<string, string>((ans || []).map((r: any) => [String(r.question_id), r.selected_option]));
+  let correct = 0, wrong = 0, unanswered = 0, score = 0, total = 0;
+  const rows: any[] = [];
+  for (const q of qs || []) {
+    const m = effMarks(q, z), n = effNeg(q, z);
+    total += m;
+    const s = sel.get(String(q.id));
+    if (!s) { unanswered++; continue; }
+    if (s === q.correct_answer) { correct++; score += m; rows.push({ attempt_id: a.id, question_id: String(q.id), selected_option: s, is_correct: true, marks_awarded: m }); }
+    else { wrong++; score -= n; rows.push({ attempt_id: a.id, question_id: String(q.id), selected_option: s, is_correct: false, marks_awarded: -n }); }
+  }
+  if (rows.length) await db.from("quiz_answers").upsert(rows, { onConflict: "attempt_id,question_id" });
+  const dl = attemptDeadline(a, z);
+  const end = Math.min(Date.now(), dl ?? Infinity);
+  const { data: upd } = await db.from("quiz_attempts").update({
+    status: "submitted", submitted_at: new Date(end).toISOString(), score: Math.round(score * 100) / 100, total_marks: Math.round(total * 100) / 100,
+    correct_count: correct, wrong_count: wrong, unanswered_count: unanswered, time_taken_seconds: Math.max(0, Math.round((end - effStart(a)) / 1000)),
+  }).eq("id", a.id).eq("status", "in_progress").select("*").maybeSingle();
+  return upd || (await db.from("quiz_attempts").select("*").eq("id", a.id).single()).data;
+}
+async function showAttemptResult(chatId: number, a: any, z: any) {
+  if (!z.show_results) { await say(chatId, `✅ <b>Submitted.</b>\n${esc(z.title)}\nResults are hidden for this quiz.`); return; }
+  await say(chatId, `🏁 <b>Quiz finished!</b>\n${esc(z.title)}\n\n<b>Score: ${fmtNum(Number(a.score))} / ${fmtNum(Number(a.total_marks))}</b>\n✅ ${a.correct_count} correct · ❌ ${a.wrong_count} wrong · ⏭ ${a.unanswered_count} skipped\n⏱ ${fmtTime(a.time_taken_seconds ?? 0)}`,
+    { reply_markup: { inline_keyboard: [[{ text: "📱 Review in Mini App", web_app: { url: `${MINI}?result=${a.id}` } }], [{ text: "🏆 Leaderboard", callback_data: `lb:${z.quiz_code}` }]] } });
+}
+async function startPrivate(chatId: number, userId: string, z: any, secs: number, displayName: string, existing: any = null) {
+  let a = existing ?? (await openAttempt(userId, z.id));
+  let resumed = false;
+  if (a) {
+    a = await unpause(a);
+    resumed = true;
+    const dl = attemptDeadline(a, z);
+    if (dl !== null && Date.now() > dl) { await showAttemptResult(chatId, await finalizeAttempt(a, z), z); return; } // time ran out while away
+  } else {
+    a = await newAttempt(z, userId, displayName);
+    if (!a) { await say(chatId, "This quiz has no questions."); return; }
+  }
+  const { data: ans } = await db.from("quiz_answers").select("question_id").eq("attempt_id", a.id);
+  const done = new Set((ans || []).map((r: any) => String(r.question_id)));
+  const order: string[] = (a.layout?.q ?? []).map(String);
+  const first = order.findIndex((id) => !done.has(id));
+  if (first < 0) { await showAttemptResult(chatId, await finalizeAttempt(a, z), z); return; }
+  const { data: s, error } = await db.from("quiz_bot_sessions").insert({
+    quiz_id: String(z.id), quiz_code: z.quiz_code, title: z.title, chat_id: chatId, chat_type: "private", started_by: userId,
+    q_order: order, option_shuffle: false, total: order.length, idx: first - 1, secs_override: secs || null, attempt_id: a.id,
+  }).select("*").single();
+  if (error) throw error;
+  await say(chatId, resumed
+    ? `▶️ Resuming <b>${esc(z.title)}</b> from question ${first + 1} of ${order.length}.\nSend /pause to pause any time.`
+    : `🎯 <b>${esc(z.title)}</b> starts in 5 seconds…\n${order.length} questions. ${secs ? `${secs}s per question. ` : ""}Send /pause to pause any time.`);
+  await sleep(resumed ? 2000 : 5000);
+  await sendQuestion(s, first);
+}
+
+async function startSession(chatId: number, chatType: string, userId: string, z: any, secs = 0, displayName = "Learner") {
   if (z.is_closed) { await say(chatId, "🔒 This quiz is closed."); return; }
   cleanup().catch(() => {});
   await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString(), current_poll_id: null })
     .eq("chat_id", chatId).eq("status", "running");
+  if (chatType === "private") { await startPrivate(chatId, userId, z, secs, displayName); return; }
   const { data: qs } = await db.from("quiz_questions").select("id").eq("quiz_id", z.id).order("question_number");
   const ids = (qs || []).map((q: any) => String(q.id));
   if (!ids.length) { await say(chatId, "This quiz has no questions."); return; }
@@ -147,7 +230,11 @@ async function sendQuestionInner(s: any, i: number) {
   const { data: q } = await db.from("quiz_questions").select("*").eq("id", qid).single();
   if (!q) { await finishSession(s); return; }
   const n = i + 1;
-  const keys = s.option_shuffle ? shuffle(KEYS) : KEYS;
+  let keys: string[] = s.option_shuffle ? shuffle(KEYS) : KEYS;
+  if (s.attempt_id) {
+    const { data: at } = await db.from("quiz_attempts").select("layout").eq("id", s.attempt_id).maybeSingle();
+    keys = at?.layout?.o?.[String(qid)] ?? KEYS;
+  }
   const options = keys.map((k) => String(q["option_" + k.toLowerCase()] ?? "").slice(0, 100) || "-");
   const correct = keys.indexOf(q.correct_answer);
   const secs = s.secs_override ? clampSecs(s.secs_override) : clamp(Math.round(num(q.time_limit_seconds, DEFAULT_SECS)), 5, 120);
@@ -197,6 +284,12 @@ async function advance(sessionId: string, pollId: string, delayMs = 0) {
 
 async function finishSession(s: any) {
   await db.from("quiz_bot_sessions").update({ status: "finished", finished_at: new Date().toISOString(), current_poll_id: null }).eq("id", s.id);
+  if (s.attempt_id) { // private quiz: submit the shared attempt and show the result
+    const { data: z } = await db.from("quiz_quizzes").select("*").eq("id", s.quiz_id).maybeSingle();
+    const { data: a } = await db.from("quiz_attempts").select("*").eq("id", s.attempt_id).maybeSingle();
+    if (z && a) await showAttemptResult(s.chat_id, await finalizeAttempt(a, z), z);
+    return;
+  }
   const { data: z } = await db.from("quiz_quizzes").select("*").eq("id", s.quiz_id).maybeSingle();
   const { data: qs } = await db.from("quiz_questions").select("id,marks,negative_marks").eq("quiz_id", s.quiz_id);
   const { data: ans } = await db.from("quiz_bot_answers").select("*").eq("session_id", s.id);
@@ -250,7 +343,7 @@ async function isAdmin(chatId: number, chatType: string, userId: string) {
   } catch (_) { return false; }
 }
 
-const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/stop – stop the running quiz (anyone in private chat, admins in groups)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
+const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/pause and /resume – pause and continue your quiz (private chat, same as the Mini App)\n/stop – stop and submit the running quiz (anyone in private chat, admins in groups)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
@@ -296,6 +389,28 @@ async function onMessage(msg: any) {
       await say(chat.id, n ? `⏱ Timer set to <b>${n}s</b> per question, from the next question.` : "⏱ Timer is back to automatic.");
       return;
     }
+    case "/pause": {
+      if (!isPrivate) { await say(chat.id, "⏸ Pause works in your private chat with the bot."); return; }
+      const s = await runningSession(chat.id);
+      if (!s?.attempt_id) { await say(chat.id, "No quiz is running right now."); return; }
+      await db.from("quiz_bot_sessions").update({ status: "paused", current_poll_id: null }).eq("id", s.id);
+      await db.from("quiz_attempts").update({ paused_at: new Date().toISOString() }).eq("id", s.attempt_id);
+      if (s.current_msg_id) await tg("stopPoll", { chat_id: chat.id, message_id: s.current_msg_id }).catch(() => {});
+      await say(chat.id, "⏸ <b>Quiz paused.</b> Your time is stopped.\nSend /resume to continue here, or open the quiz in the Mini App.");
+      return;
+    }
+    case "/resume": {
+      if (!isPrivate) { await say(chat.id, "▶️ Resume works in your private chat with the bot."); return; }
+      if (await runningSession(chat.id)) { await say(chat.id, "A quiz is already running. Send /pause to pause it."); return; }
+      const { data: ats } = await db.from("quiz_attempts").select("*").eq("telegram_id", uid).eq("status", "in_progress").order("started_at", { ascending: false }).limit(1);
+      const at = ats?.[0];
+      if (!at) { await say(chat.id, "You have no paused quiz."); return; }
+      const { data: zq } = await db.from("quiz_quizzes").select("*").eq("id", at.quiz_id).maybeSingle();
+      if (!zq) { await say(chat.id, "That quiz no longer exists."); return; }
+      if (zq.is_closed && String(zq.creator_telegram_id) !== uid && uid !== OWNER) { await say(chat.id, "🔒 This quiz is closed."); return; }
+      await startPrivate(chat.id, uid, zq, 0, nameOf(from), at);
+      return;
+    }
     case "/stop": {
       const s = await runningSession(chat.id);
       if (!s) { await say(chat.id, "No quiz is running here."); return; }
@@ -335,7 +450,7 @@ async function onCallback(cb: any) {
     return;
   }
   if (z.is_closed && (kind === "pc" || kind === "gs")) { await answer("🔒 This quiz is closed."); return; }
-  if (kind === "pc" && isPrivate) { await answer(); await startSession(chat.id, chat.type, uid, z, secs); return; }
+  if (kind === "pc" && isPrivate) { await answer(); await startSession(chat.id, chat.type, uid, z, secs, nameOf(from)); return; }
   if (kind === "gs" && !isPrivate) {
     if (!(await isAdmin(chat.id, chat.type, uid))) { await answer("Only group admins can start the quiz."); return; }
     if (await runningSession(chat.id)) { await answer("A quiz is already running here. Admins can use /stop."); return; }
@@ -350,11 +465,17 @@ async function onPollAnswer(pa: any) {
   if (!pa.option_ids?.length || !pa.user) return;
   const { data: p } = await db.from("quiz_bot_polls").select("*").eq("poll_id", pa.poll_id).maybeSingle();
   if (!p) return;
-  await db.from("quiz_bot_answers").upsert({
-    session_id: p.session_id, user_id: String(pa.user.id), display_name: nameOf(pa.user), question_id: p.question_id,
-    selected_option: pa.option_ids[0], is_correct: pa.option_ids[0] === p.correct_option,
-  }, { onConflict: "session_id,user_id,question_id", ignoreDuplicates: true });
-  const { data: s } = await db.from("quiz_bot_sessions").select("chat_type").eq("id", p.session_id).maybeSingle();
+  const { data: s } = await db.from("quiz_bot_sessions").select("chat_type,attempt_id").eq("id", p.session_id).maybeSingle();
+  if (s?.attempt_id) {
+    const { data: at } = await db.from("quiz_attempts").select("layout").eq("id", s.attempt_id).maybeSingle();
+    const key = at?.layout?.o?.[p.question_id]?.[pa.option_ids[0]];
+    if (key) await db.from("quiz_answers").upsert({ attempt_id: s.attempt_id, question_id: p.question_id, selected_option: key }, { onConflict: "attempt_id,question_id", ignoreDuplicates: true });
+  } else {
+    await db.from("quiz_bot_answers").upsert({
+      session_id: p.session_id, user_id: String(pa.user.id), display_name: nameOf(pa.user), question_id: p.question_id,
+      selected_option: pa.option_ids[0], is_correct: pa.option_ids[0] === p.correct_option,
+    }, { onConflict: "session_id,user_id,question_id", ignoreDuplicates: true });
+  }
   if (s?.chat_type === "private") await advance(p.session_id, pa.poll_id, 1500); // private: next question right after answering
 }
 

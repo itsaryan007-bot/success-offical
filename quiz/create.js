@@ -58,18 +58,46 @@ $('file').addEventListener('change',async e=>{
     renderPreview();
   }catch(err){$('importStatus').textContent='Could not read file: '+err.message}
 });
-/* ---------- templates: direct download popup inside Telegram (files live in the same folder as this page) ---------- */
-async function sendTemplateToChat(kind,file){ // backup for old Telegram versions: the bot sends the file to your chat
-  try{await api('send_template',{kind});notify('Template sent! Open your chat with @EdgeQuiz_bot to download it.')}
-  catch(e){openExternal(new URL(file,location.href).href)}
+/* ---------- templates: built here and sent to your chat with the bot (a file you can open and save from Telegram) ---------- */
+const TXT_SAMPLE=`Q: What is 2 + 2?
+A) 3
+B) 4
+C) 5
+D) 6
+Ans: B
+Exp: Two plus two equals four.
+Hindi: 2 + 2 कितना है?
+Subject: Maths
+
+Q: Capital of India?
+A) Mumbai
+B) Delhi
+C) Chennai
+D) Kolkata
+Ans: B
+Exp: New Delhi is the capital of India.
+
+Q: Which planet is the largest?
+A) Mars
+B) Jupiter
+C) Venus
+D) Earth
+Ans: B
+`;
+function xlsxBase64(){
+  const rows=[["Question (English)","Question (Hindi)","Option A","Option B","Option C","Option D","Correct Answer","Explanation (English)","Explanation (Hindi)","Subject","Chapter","Difficulty","Question Image URL"],
+    ["What is 2 + 2?","2 + 2 कितना है?","3","4","5","6","B","Two plus two equals four.","दो और दो का योग चार होता है।","Maths","Arithmetic","Easy",""],
+    ["Capital of India?","भारत की राजधानी क्या है?","Mumbai","Delhi","Chennai","Kolkata","B","New Delhi is the capital of India.","","GK","Polity","Easy",""],
+    ["Which planet is the largest?","","Mars","Jupiter","Venus","Earth","B","Jupiter is the largest planet.","","GK","Science","Medium",""]];
+  const ws=XLSX.utils.aoa_to_sheet(rows);ws['!cols']=[34,28,16,16,16,16,16,38,30,12,14,12,28].map(w=>({wch:w}));
+  const wb=XLSX.utils.book_new();XLSX.utils.book_append_sheet(wb,ws,'Questions');
+  return XLSX.write(wb,{bookType:'xlsx',type:'base64'});
 }
-function getTemplate(kind){
-  const file=kind==='txt'?'EDGE_QUIZES_Template.txt':'EDGE_QUIZES_Template.xlsx';
-  const url=new URL(file,location.href).href;
-  if(tg?.downloadFile&&(!tg.isVersionAtLeast||tg.isVersionAtLeast('8.0'))){
-    try{tg.downloadFile({url,file_name:file});return}catch(e){}
-  }
-  sendTemplateToChat(kind,file);
+async function getTemplate(kind){
+  try{
+    await api('send_template',kind==='txt'?{kind,text:TXT_SAMPLE}:{kind,data:xlsxBase64()});
+    notify('Template sent! Open your chat with @EdgeQuiz_bot and tap the file to download it.');
+  }catch(e){notify(e.message)}
 }
 $('sample').onclick=()=>getTemplate('xlsx');
 $('sampleTxt').onclick=()=>getTemplate('txt');

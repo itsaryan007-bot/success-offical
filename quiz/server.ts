@@ -74,8 +74,10 @@ const shuffle = <T,>(a: T[]) => {
 };
 const modeOf = (z: any, qs: any[]) =>
   Number(z.duration_seconds) > 0 ? "overall" : qs.some((q) => Number(q.time_limit_seconds) > 0) ? "perq" : "free";
+// While an attempt is paused its clock is frozen: "effective start" keeps moving forward until it is resumed.
+const effStart = (a: any) => Date.parse(a.started_at) + (a.paused_at ? Date.now() - Date.parse(a.paused_at) : 0);
 const deadline = (a: any, z: any) =>
-  Number(z.duration_seconds) > 0 ? Date.parse(a.started_at) + Number(z.duration_seconds) * 1000 : null;
+  Number(z.duration_seconds) > 0 ? effStart(a) + Number(z.duration_seconds) * 1000 : null;
 
 type Ctx = { db: any; user: any; tid: string; isOwner: boolean; botToken: string };
 const canManage = (c: Ctx, z: any) => c.isOwner || String(z.creator_telegram_id) === c.tid;
@@ -155,14 +157,15 @@ async function createQuiz(c: Ctx, body: any, ownerId: string) {
 }
 
 // ---------- quiz lists ----------
-async function decorate(c: Ctx, quizzes: any[]) {
+async function decorate(c: Ctx, quizzes: any[], withSettings = false) {
   const counts = await Promise.all(quizzes.map((z) => countQuestions(c.db, z.id)));
+  const tpq = withSettings ? await Promise.all(quizzes.map(async (z) => (await c.db.from("quiz_questions").select("time_limit_seconds").eq("quiz_id", z.id).limit(1)).data?.[0]?.time_limit_seconds ?? null)) : [];
   const ids = quizzes.map((z) => z.id);
   const mine: any[] = ids.length
     ? ((await c.db.from("quiz_attempts").select("id,quiz_id,score,started_at").eq("telegram_id", c.tid).eq("status", "submitted").in("quiz_id", ids).order("started_at", { ascending: false })).data || [])
     : [];
   const openRows: any[] = ids.length
-    ? ((await c.db.from("quiz_attempts").select("id,quiz_id,started_at").eq("telegram_id", c.tid).eq("status", "in_progress").in("quiz_id", ids)).data || [])
+    ? ((await c.db.from("quiz_attempts").select("id,quiz_id,started_at,paused_at").eq("telegram_id", c.tid).eq("status", "in_progress").in("quiz_id", ids)).data || [])
     : [];
   const openFor = (z: any) => openRows.find((a) => String(a.quiz_id) === String(z.id) && (deadline(a, z) === null || Date.now() <= (deadline(a, z) as number)));
   const answeredCounts = new Map<string, number>();
@@ -176,14 +179,15 @@ async function decorate(c: Ctx, quizzes: any[]) {
     return {
       id: z.id, title: z.title, code: z.quiz_code, duration_seconds: z.duration_seconds, question_count: counts[i],
       marks_per_question: z.marks_per_question, negative_marks: z.negative_marks, show_results: z.show_results,
+      category: z.category || null, shuffle_questions: !!z.shuffle_questions, shuffle_options: !!z.shuffle_options, time_per_question: tpq[i] ?? null,
       is_published: !!z.is_published, is_closed: !!z.is_closed, is_owner: c.isOwner,
-      in_progress: op ? { attempt_id: op.id, answered: answeredCounts.get(String(op.id)) || 0,
+      in_progress: op ? { paused: !!op.paused_at, attempt_id: op.id, answered: answeredCounts.get(String(op.id)) || 0,
         remaining_seconds: deadline(op, z) === null ? null : Math.max(0, Math.round(((deadline(op, z) as number) - Date.now()) / 1000)) } : null, can_manage: canManage(c, z), attempts: my.length,
       best_score: my.length ? Math.max(...my.map((a) => Number(a.score))) : null, last_attempt_id: my[0]?.id || null,
     };
   });
 }
-const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,created_at";
+const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,category,shuffle_questions,shuffle_options,created_at";
 
 async function listQuizzes(c: Ctx, body: any) {
   let q = c.db.from("quiz_quizzes").select(quizCols);
@@ -200,15 +204,20 @@ async function myQuizzes(c: Ctx) {
   if (!c.isOwner) q = q.eq("creator_telegram_id", c.tid);
   const { data, error } = await q;
   if (error) throw error;
-  return json({ ok: true, quizzes: await decorate(c, data || []) });
+  return json({ ok: true, quizzes: await decorate(c, data || [], true) });
 }
 
 async function publishQuiz(c: Ctx, body: any) {
   const z = await getQuiz(c.db, body.quiz_id);
   if (!c.isOwner) throw new HttpError("Only the owner can publish quizzes to the QUIZES list", 403);
-  const { error } = await c.db.from("quiz_quizzes").update({ is_published: !!body.publish }).eq("id", z.id);
+  const upd: any = { is_published: !!body.publish };
+  if (body.publish) {
+    if (!["english", "ga"].includes(String(body.category))) throw new HttpError("Choose a section: English or General Awareness");
+    upd.category = String(body.category);
+  }
+  const { error } = await c.db.from("quiz_quizzes").update(upd).eq("id", z.id);
   if (error) throw error;
-  return json({ ok: true, is_published: !!body.publish });
+  return json({ ok: true, is_published: !!body.publish, category: upd.category ?? z.category ?? null });
 }
 
 async function closeQuiz(c: Ctx, body: any) {
@@ -217,6 +226,38 @@ async function closeQuiz(c: Ctx, body: any) {
   const { error } = await c.db.from("quiz_quizzes").update({ is_closed: !!body.close }).eq("id", z.id);
   if (error) throw error;
   return json({ ok: true, is_closed: !!body.close });
+}
+
+async function editQuiz(c: Ctx, body: any) {
+  const z = await getQuiz(c.db, body.quiz_id);
+  if (!canManage(c, z)) throw new HttpError("Only the quiz creator can edit this quiz", 403);
+  const upd: any = {};
+  if (body.title !== undefined) { const t = String(body.title).trim().slice(0, 180); if (!t) throw new HttpError("The title cannot be empty"); upd.title = t; }
+  if (body.show_results !== undefined) upd.show_results = !!body.show_results;
+  if (body.shuffle_questions !== undefined) upd.shuffle_questions = !!body.shuffle_questions;
+  if (body.shuffle_options !== undefined) upd.shuffle_options = !!body.shuffle_options;
+  if (body.is_closed !== undefined) upd.is_closed = !!body.is_closed;
+  if (c.isOwner && body.duration_minutes !== undefined) upd.duration_seconds = Math.min(21600, Math.max(0, Math.round(num(body.duration_minutes, 0) * 60)));
+  if (Object.keys(upd).length) { const { error } = await c.db.from("quiz_quizzes").update(upd).eq("id", z.id); if (error) throw error; }
+  if (body.time_per_question !== undefined) {
+    const t = Math.min(120, Math.max(10, Math.round(num(body.time_per_question, 30))));
+    const { error } = await c.db.from("quiz_questions").update({ time_limit_seconds: t }).eq("quiz_id", z.id);
+    if (error) throw error;
+  }
+  return json({ ok: true });
+}
+
+async function pauseAttempt(c: Ctx, body: any) {
+  const a = await getOwnAttempt(c, body.attempt_id);
+  if (a.status !== "in_progress") throw new HttpError("This attempt is already finished", 409);
+  if (body.answers && typeof body.answers === "object") { // keep the latest answers
+    const valid = a.layout?.o || {};
+    const rows = Object.entries(body.answers).filter(([qid, k]) => valid[qid] && KEYS.includes(String(k)))
+      .map(([qid, k]) => ({ attempt_id: a.id, question_id: qid, selected_option: String(k) }));
+    if (rows.length) await c.db.from("quiz_answers").upsert(rows, { onConflict: "attempt_id,question_id" });
+  }
+  if (!a.paused_at) await c.db.from("quiz_attempts").update({ paused_at: new Date().toISOString() }).eq("id", a.id);
+  return json({ ok: true });
 }
 
 async function deleteQuiz(c: Ctx, body: any) {
@@ -257,7 +298,7 @@ async function finalize(db: any, a: any, z: any) {
   const { data: upd, error } = await db.from("quiz_attempts").update({
     status: "submitted", submitted_at: new Date(end).toISOString(), score: round2(score), total_marks: round2(total),
     correct_count: correct, wrong_count: wrong, unanswered_count: unanswered,
-    time_taken_seconds: Math.max(0, Math.round((end - Date.parse(a.started_at)) / 1000)),
+    time_taken_seconds: Math.max(0, Math.round((end - effStart(a)) / 1000)),
   }).eq("id", a.id).eq("status", "in_progress").select("*").maybeSingle();
   if (error) throw error;
   return upd || (await db.from("quiz_attempts").select("*").eq("id", a.id).single()).data;
@@ -294,8 +335,8 @@ async function startAttempt(c: Ctx, body: any) {
   const z = await getQuiz(c.db, body.quiz_id);
   if (!hasAccess(c, z, body)) throw new HttpError("This quiz is private. Open it from its link.", 403);
   if (z.is_closed && !canManage(c, z)) throw new HttpError("This quiz is closed.", 403);
-  try { // clean-up: attempts left unfinished for 2+ days
-    await c.db.from("quiz_attempts").delete().eq("status", "in_progress").lt("started_at", new Date(Date.now() - 2 * 86400e3).toISOString());
+  try { // clean-up: attempts left unfinished for 7+ days
+    await c.db.from("quiz_attempts").delete().eq("status", "in_progress").lt("started_at", new Date(Date.now() - 7 * 86400e3).toISOString());
   } catch (_) { /* best effort */ }
   const { data: qs, error: qe } = await c.db.from("quiz_questions").select("*").eq("quiz_id", z.id).order("question_number");
   if (qe) throw qe;
@@ -305,6 +346,11 @@ async function startAttempt(c: Ctx, body: any) {
     .eq("status", "in_progress").order("started_at", { ascending: false }).limit(1);
   let a = open?.[0] || null;
   let resumed = !!a;
+  if (a?.paused_at) { // resume: give back the paused time
+    const ns = new Date(effStart(a)).toISOString();
+    await c.db.from("quiz_attempts").update({ started_at: ns, paused_at: null }).eq("id", a.id);
+    a = { ...a, started_at: ns, paused_at: null };
+  }
   if (a) {
     const dl = deadline(a, z);
     if (dl !== null && Date.now() > dl) { await finalize(c.db, a, z); a = null; resumed = false; } // timed out while away
@@ -405,7 +451,7 @@ async function leaderboard(c: Ctx, body: any) {
 
 // Home "Continue where you left": unfinished attempts that can still be resumed
 async function resumeList(c: Ctx) {
-  const { data } = await c.db.from("quiz_attempts").select("id,quiz_id,started_at").eq("telegram_id", c.tid)
+  const { data } = await c.db.from("quiz_attempts").select("id,quiz_id,started_at,paused_at").eq("telegram_id", c.tid)
     .eq("status", "in_progress").order("started_at", { ascending: false }).limit(10);
   const items: any[] = [];
   for (const a of data || []) {
@@ -415,7 +461,7 @@ async function resumeList(c: Ctx) {
     if (dl !== null && Date.now() > dl) continue; // timed out while away
     if (z.is_closed && !canManage(c, z)) continue;
     const answered = (await c.db.from("quiz_answers").select("id", { count: "exact", head: true }).eq("attempt_id", a.id)).count || 0;
-    items.push({ attempt_id: a.id, quiz_id: z.id, code: z.quiz_code, title: z.title, answered, total: await countQuestions(c.db, z.id),
+    items.push({ paused: !!a.paused_at, attempt_id: a.id, quiz_id: z.id, code: z.quiz_code, title: z.title, answered, total: await countQuestions(c.db, z.id),
       remaining_seconds: dl === null ? null : Math.max(0, Math.round((dl - Date.now()) / 1000)) });
     if (items.length >= 3) break;
   }
@@ -463,13 +509,24 @@ async function globalLeaderboard(c: Ctx, body: any) {
   });
 }
 
-const TEMPLATE_BASE = "https://raw.githubusercontent.com/itsaryan007-bot/success-offical/main/quiz/";
 async function sendTemplate(c: Ctx, body: any) {
-  const file = body.kind === "txt" ? "EDGE_QUIZES_Template.txt" : "EDGE_QUIZES_Template.xlsx";
-  const r = await fetch(`https://api.telegram.org/bot${c.botToken}/sendDocument`, {
-    method: "POST", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ chat_id: Number(c.tid), document: TEMPLATE_BASE + file, caption: "📄 EDGE QUIZES template. Fill it in, then import it in the Create tab." }),
-  });
+  const isTxt = body.kind === "txt";
+  const filename = isTxt ? "EDGE_QUIZES_Template.txt" : "EDGE_QUIZES_Template.xlsx";
+  let blob: Blob;
+  if (isTxt) {
+    const text = String(body.text || "");
+    if (!text || text.length > 20000) throw new HttpError("Invalid template");
+    blob = new Blob([text], { type: "text/plain" });
+  } else {
+    const b64 = String(body.data || "");
+    if (!b64 || b64.length > 400000) throw new HttpError("Invalid template");
+    blob = new Blob([Uint8Array.from(atob(b64), (ch) => ch.charCodeAt(0))], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+  }
+  const form = new FormData();
+  form.append("chat_id", c.tid);
+  form.append("caption", "📄 EDGE QUIZES template. Fill it in, then import it in the Create tab.");
+  form.append("document", blob, filename);
+  const r = await fetch(`https://api.telegram.org/bot${c.botToken}/sendDocument`, { method: "POST", body: form });
   const j = await r.json();
   if (!j.ok) throw new HttpError("Could not send the template. Open @EdgeQuiz_bot, press Start once and try again.", 400);
   return json({ ok: true });
@@ -498,6 +555,8 @@ Deno.serve(async (req) => {
       case "list": return await listQuizzes(c, body);
       case "mine": return await myQuizzes(c);
       case "publish": return await publishQuiz(c, body);
+      case "edit_quiz": return await editQuiz(c, body);
+      case "pause": return await pauseAttempt(c, body);
       case "close": return await closeQuiz(c, body);
       case "whoami": return json({ ok: true, is_owner: c.isOwner });
       case "send_template": return await sendTemplate(c, body);

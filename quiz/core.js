@@ -6,6 +6,8 @@ const initData=tg?.initData||'';
 const user=tg?.initDataUnsafe?.user;
 const startParam=(tg?.initDataUnsafe?.start_param||new URLSearchParams(location.search).get('code')||'').replace(/^quiz_/i,'');
 const BOT='EdgeQuiz_bot';
+const CATS={english:'English',ga:'General Awareness'}; // sections of the QUIZES tab
+const sheetHTML=(title,body)=>`<div><div class="sheet-head"><h2>${title}</h2><button class="x-btn" data-act="closepal" aria-label="Close">✕</button></div><div class="sheet-body">${body}</div></div>`;
 let isOwner=false; // set from the server (whoami); only the owner gets the total-time option
 const linkBot=c=>`https://t.me/${BOT}?start=${c}`, linkGroup=c=>`https://t.me/${BOT}?startgroup=${c}`;
 const $=id=>document.getElementById(id);
@@ -48,4 +50,7 @@ actions.home=()=>{cur.timer&&clearInterval(cur.timer);tab(curTab==='mine'?'mine'
 
 /* ---------- boot (called once after every file has loaded) ---------- */
 async function boot(){let deep=null;if(initData&&startParam){try{deep=(await api('list',{code:startParam})).quizzes[0]||null}catch(e){}}
-tab('home');if(initData){try{isOwner=!!(await api('whoami')).is_owner;$('durWrap').hidden=!isOwner}catch(e){}try{const d=await api('list');updatePublishedCount(d.quizzes?.length||0)}catch(e){}}finishSplash();if(deep){quizMap[deep.id]=deep;showIntro(deep)}}
+tab('home');if(initData){try{isOwner=!!(await api('whoami')).is_owner;$('durWrap').hidden=!isOwner}catch(e){}try{const d=await api('list');updatePublishedCount(d.quizzes?.length||0)}catch(e){}}finishSplash();
+const resultId=new URLSearchParams(location.search).get('result'); // "Review in Mini App" button of the bot
+if(resultId&&initData){try{cur={};renderResult(await api('result',{attempt_id:resultId}));return}catch(e){notify(e.message)}}
+if(deep){quizMap[deep.id]=deep;showIntro(deep)}}
