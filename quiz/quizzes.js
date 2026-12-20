@@ -7,11 +7,18 @@ async function loadQuizzes(){ // QUIZES tab: two sections, English and General A
   try{const d=await api('list');lastQuizzes=d.quizzes;updatePublishedCount(d.quizzes.length);renderQuizzes()}
   catch(e){box.innerHTML=`<div class="card">Could not load quizzes: ${esc(e.message)}</div>`}finally{finishSplash()}
 }
-function renderQuizzes(){
+let openFold={};
+function renderQuizzes(){ // sections -> folders (tap to open) -> quizzes
   const inCat=c=>lastQuizzes.filter(x=>(x.category||'english')===c),items=inCat(quizCat);
-  $('t-quizzes').innerHTML=`<div class="lb-tabs">${Object.keys(CATS).map(c=>`<button class="${c===quizCat?'on':''}" data-act="qcat" data-c="${c}">${CATS[c]} (${inCat(c).length})</button>`).join('')}</div>`+
-    (items.length?items.map(x=>card(x,false)).join(''):`<div class="card muted">No ${CATS[quizCat]} quizzes yet.</div>`);
+  const folders={};items.filter(x=>x.folder).forEach(x=>(folders[x.folder]??=[]).push(x));
+  const names=Object.keys(folders).sort((a,b)=>a.localeCompare(b)),loose=items.filter(x=>!x.folder);
+  let html=`<div class="lb-tabs">${Object.keys(CATS).map(c=>`<button class="${c===quizCat?'on':''}" data-act="qcat" data-c="${c}">${CATS[c]} (${inCat(c).length})</button>`).join('')}</div>`;
+  if(!items.length)html+=`<div class="card muted">No ${CATS[quizCat]} quizzes yet.</div>`;
+  else html+=names.map(n=>{const key=quizCat+'|'+n,open=!!openFold[key];
+    return `<div class="folder"><button class="folder-head" data-act="fold" data-k="${esc(key)}"><span>📁 ${esc(n)}</span><i>${folders[n].length} ${open?'▾':'▸'}</i></button>${open?folders[n].map(x=>card(x,false)).join(''):''}</div>`}).join('')+loose.map(x=>card(x,false)).join('');
+  $('t-quizzes').innerHTML=html;
 }
+actions.fold=d=>{openFold[d.k]=!openFold[d.k];renderQuizzes()};
 actions.qcat=d=>{quizCat=d.c;renderQuizzes()};
 
 async function loadList(el,action){

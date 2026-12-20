@@ -179,7 +179,7 @@ async function decorate(c: Ctx, quizzes: any[], withSettings = false) {
     return {
       id: z.id, title: z.title, code: z.quiz_code, duration_seconds: z.duration_seconds, question_count: counts[i],
       marks_per_question: z.marks_per_question, negative_marks: z.negative_marks, show_results: z.show_results,
-      category: z.category || null, shuffle_questions: !!z.shuffle_questions, shuffle_options: !!z.shuffle_options, time_per_question: tpq[i] ?? null,
+      category: z.category || null, folder: z.folder || null, shuffle_questions: !!z.shuffle_questions, shuffle_options: !!z.shuffle_options, time_per_question: tpq[i] ?? null,
       is_published: !!z.is_published, is_closed: !!z.is_closed, is_owner: c.isOwner,
       in_progress: op ? { paused: !!op.paused_at, attempt_id: op.id, answered: answeredCounts.get(String(op.id)) || 0,
         remaining_seconds: deadline(op, z) === null ? null : Math.max(0, Math.round(((deadline(op, z) as number) - Date.now()) / 1000)) } : null, can_manage: canManage(c, z), attempts: my.length,
@@ -187,7 +187,7 @@ async function decorate(c: Ctx, quizzes: any[], withSettings = false) {
     };
   });
 }
-const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,category,shuffle_questions,shuffle_options,created_at";
+const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,category,folder,shuffle_questions,shuffle_options,created_at";
 
 async function listQuizzes(c: Ctx, body: any) {
   let q = c.db.from("quiz_quizzes").select(quizCols);
@@ -214,6 +214,7 @@ async function publishQuiz(c: Ctx, body: any) {
   if (body.publish) {
     if (!["english", "ga"].includes(String(body.category))) throw new HttpError("Choose a section: English or General Awareness");
     upd.category = String(body.category);
+    upd.folder = String(body.folder ?? "").trim().slice(0, 40) || null; // new folder name, or an existing one
   }
   const { error } = await c.db.from("quiz_quizzes").update(upd).eq("id", z.id);
   if (error) throw error;

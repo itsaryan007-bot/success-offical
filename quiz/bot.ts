@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v12";
+const VERSION = "v14";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -343,7 +343,26 @@ async function isAdmin(chatId: number, chatType: string, userId: string) {
   } catch (_) { return false; }
 }
 
-const HELP = "🎯 <b>EDGE QUIZES</b>\n\nOpen a quiz link shared by your teacher, or send me a quiz code.\n\n<b>In groups:</b> use the group link, or send /quiz CODE. Group admins press ▶️ Start.\n/pause and /resume – pause and continue your quiz (private chat, same as the Mini App)\n/stop – stop and submit the running quiz (anyone in private chat, admins in groups)\n/time 30 – change the timer while a quiz runs (admins), /time auto to reset\n/leaderboard CODE – top scores (in a group: this group only)";
+const HELP = "📖 <b>Commands</b>\n\n▶️ <b>Open a quiz</b>\n• Open a quiz link, or\n• Send the quiz code in this chat, or use /quiz CODE\nNeed a quiz code? Visit the Mini App 📱\n\n👤 <b>In this chat</b>\n/create – make a quiz (opens the Mini App)\n/pause – pause your quiz (the timer stops too)\n/resume – continue where you stopped\n/stop – stop and submit the quiz\n/leaderboard CODE – top scores\n\n👥 <b>In groups</b>\n/quiz CODE – open a quiz (admins tap ▶️ Start)\n/time 30 – change the timer (admins), /time auto to reset\n/stop – stop the quiz (admins)\n/leaderboard CODE – this group's top scores\n\n📱 Anything you attempt here also shows up in the\nMini App, with review and leaderboard.";
+const startText = (name: string) => `🎯 <b>Welcome to EDGE QUIZES!</b> 🚀
+Think · Solve · Grow
+
+Hi ${esc(name)}! Here is what I can do:
+
+✨ Create quizzes from Excel or TXT files
+▶️ Play solo in this chat or compete in groups
+⚙️ Set timers, shuffles and result visibility
+📊 Review every answer after each quiz
+🏆 Quiz, group and overall leaderboards
+⏸ Pause here, continue in the Mini App
+
+Send a quiz code or open a quiz link to begin.
+Use /create to make a quiz or /help for all commands.`;
+const START_GROUP = "Send /quiz CODE to open a quiz. Admins tap ▶️ Start.\nAll commands: /help";
+const NEED_CODE = "Send the quiz code after the command, like /quiz ABC123.\nNeed a quiz code? Visit the Mini App 📱";
+const CREATE_TEXT = "➕ <b>Create a quiz</b>\n\n1. Open the <b>Create</b> tab in the Mini App\n2. Add a title and set the time per question\n3. Import your questions from an Excel or TXT file (templates are in the same tab)\n\nYou get the quiz code and the bot and group links as soon as it is created.";
+const MINI_CREATE_BTN = { inline_keyboard: [[{ text: "➕ Open Create tab", web_app: { url: `${MINI}?tab=create` } }]] };
+const MINI_BTN = { inline_keyboard: [[{ text: "📱 Open Mini App", web_app: { url: MINI } }]] };
 
 async function onMessage(msg: any) {
   const chat = msg.chat, from = msg.from;
@@ -356,7 +375,7 @@ async function onMessage(msg: any) {
   if (!text.startsWith("/")) {
     if (!isPrivate) return;
     const z = await findQuiz(text, uid);
-    if (z) await sendCard(chat.id, true, z); else await say(chat.id, "Send a valid quiz code, or open a quiz link.\n\n" + HELP);
+    if (z) await sendCard(chat.id, true, z); else await say(chat.id, "❌ I could not find a quiz with that code. Check the code or open a quiz link.\nNeed a quiz code? Visit the Mini App 📱\nAll commands: /help", { reply_markup: MINI_BTN });
     return;
   }
   const [rawCmd, ...rest] = text.split(/\s+/);
@@ -365,12 +384,22 @@ async function onMessage(msg: any) {
   switch (cmd) {
     case "/start": case "/quiz": case "/play": {
       if (!arg) {
-        await say(chat.id, HELP, isPrivate ? { reply_markup: { inline_keyboard: [[{ text: "📱 Open Mini App", web_app: { url: MINI } }]] } } : {});
+        if (!isPrivate) { await say(chat.id, cmd === "/start" ? START_GROUP : NEED_CODE); return; }
+        await say(chat.id, cmd === "/start" ? startText(from?.first_name || "there") : NEED_CODE, { reply_markup: MINI_BTN });
         return;
       }
       const z = await findQuiz(arg, uid);
       if (!z) { await say(chat.id, "❌ Quiz not found. Check the code."); return; }
       await sendCard(chat.id, isPrivate, z);
+      return;
+    }
+    case "/create": {
+      if (!isPrivate) { await say(chat.id, "Quizzes are created in the Mini App. Open the bot in a private chat and send /create."); return; }
+      await say(chat.id, CREATE_TEXT, { reply_markup: MINI_CREATE_BTN });
+      return;
+    }
+    case "/help": {
+      await say(chat.id, HELP, isPrivate ? { reply_markup: MINI_BTN } : {});
       return;
     }
     case "/leaderboard": case "/top": {
@@ -421,7 +450,7 @@ async function onMessage(msg: any) {
       return;
     }
     default:
-      if (isPrivate) await say(chat.id, HELP);
+      if (isPrivate) await say(chat.id, "I do not know that command. Send /help to see all commands.");
   }
 }
 

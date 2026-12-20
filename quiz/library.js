@@ -3,7 +3,7 @@ const loadLibrary=()=>loadList('mine','mine');
 
 function libraryButtons(q){
   const id=esc(q.id);
-  const pub=q.is_owner?`<button class="btn sm secondary" data-act="pubsheet" data-id="${id}">${q.is_published?'Section: '+esc(CATS[q.category||'english']):'Publish'}</button>`:'<span class="pill">🔒 Private · link only</span>';
+  const pub=q.is_owner?`<button class="btn sm secondary" data-act="pubsheet" data-id="${id}">${q.is_published?'Section: '+esc(CATS[q.category||'english'])+(q.folder?' › '+esc(q.folder):''):'Publish'}</button>`:'<span class="pill">🔒 Private · link only</span>';
   return `${pub}
   <button class="btn sm secondary" data-act="editq" data-id="${id}">✏️ Edit</button>
   <button class="btn sm secondary" data-act="delq" data-id="${id}">🗑 Delete</button>
@@ -23,13 +23,27 @@ function openShare(q){
   $('palette').hidden=false;
 }
 
-/* ---------- publish into a section (owner only) ---------- */
-function openPublish(q){
-  $('palette').innerHTML=sheetHTML(q.is_published?'Change section':'Publish quiz',`<p class="muted sm">${esc(q.title)}<br>Choose where it appears in the QUIZES tab.</p>
-  ${Object.keys(CATS).map(c=>`<button class="btn ${q.is_published&&(q.category||'english')===c?'':'secondary'}" data-act="pubto" data-id="${esc(q.id)}" data-c="${c}" style="width:100%">${CATS[c]}${q.is_published&&(q.category||'english')===c?' ✓':''}</button>`).join('')}
+/* ---------- publish: choose the section, then an existing folder or a new one (owner only) ---------- */
+let pubSt=null;
+function foldersOf(cat){ // folders already used by published quizzes of that section
+  const set=new Set();Object.values(quizMap).forEach(x=>{if(x.is_published&&(x.category||'english')===cat&&x.folder)set.add(x.folder)});
+  return [...set].sort((a,b)=>a.localeCompare(b));
+}
+function openPublish(q,st){
+  pubSt=st||{id:q.id,cat:q.is_published?(q.category||'english'):'english',folder:q.is_published?(q.folder||''):''};
+  const fl=foldersOf(pubSt.cat),known=fl.includes(pubSt.folder);
+  const sel=pubSt.folder&&!known?'__new__':pubSt.folder;
+  $('palette').innerHTML=sheetHTML(q.is_published?'Change section / folder':'Publish quiz',`<p class="muted sm">${esc(q.title)}</p>
+  <label>Section</label>
+  <div class="lb-tabs">${Object.keys(CATS).map(c=>`<button class="${c===pubSt.cat?'on':''}" data-act="pfcat" data-c="${c}">${CATS[c]}</button>`).join('')}</div>
+  <label>Folder</label>
+  <select id="pfFolder"><option value="">No folder</option>${fl.map(f=>`<option value="${esc(f)}" ${sel===f?'selected':''}>📁 ${esc(f)}</option>`).join('')}<option value="__new__" ${sel==='__new__'?'selected':''}>+ New folder…</option></select>
+  <input id="pfNew" placeholder="New folder name, e.g. Idioms" maxlength="40" value="${sel==='__new__'?esc(pubSt.folder):''}" ${sel==='__new__'?'':'hidden'} style="margin-top:8px">
+  <button class="btn" data-act="pubgo" style="width:100%">${q.is_published?'Save':'Publish'}</button>
   ${q.is_published?`<button class="btn secondary" data-act="unpub" data-id="${esc(q.id)}" style="width:100%">Unpublish (remove from QUIZES)</button>`:''}`);
   $('palette').hidden=false;
 }
+document.addEventListener('change',e=>{if(e.target.id==='pfFolder')$('pfNew').hidden=e.target.value!=='__new__'});
 
 /* ---------- edit sheet ---------- */
 function openEdit(q){
@@ -52,7 +66,12 @@ actions.shtg=d=>{
 };
 actions.shwa=d=>{const q=quizMap[d.id];if(q)openExternal('https://wa.me/?text='+encodeURIComponent(shareText(q)))};
 actions.pubsheet=d=>{const q=quizMap[d.id];if(q)openPublish(q)};
-actions.pubto=async d=>{try{await api('publish',{quiz_id:d.id,publish:true,category:d.c});$('palette').hidden=true;loadLibrary()}catch(err){notify(err.message)}};
+actions.pfcat=d=>{const q=quizMap[pubSt.id];if(q)openPublish(q,{id:pubSt.id,cat:d.c,folder:''})};
+actions.pubgo=async()=>{
+  const v=$('pfFolder').value,folder=v==='__new__'?$('pfNew').value.trim():v;
+  if(v==='__new__'&&!folder){notify('Type a name for the new folder.');return}
+  try{await api('publish',{quiz_id:pubSt.id,publish:true,category:pubSt.cat,folder});$('palette').hidden=true;loadLibrary()}catch(err){notify(err.message)}
+};
 actions.unpub=async d=>{try{await api('publish',{quiz_id:d.id,publish:false});$('palette').hidden=true;loadLibrary()}catch(err){notify(err.message)}};
 actions.editq=d=>{const q=quizMap[d.id];if(q)openEdit(q)};
 actions.saveedit=async d=>{

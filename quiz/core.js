@@ -53,4 +53,6 @@ async function boot(){let deep=null;if(initData&&startParam){try{deep=(await api
 tab('home');if(initData){try{isOwner=!!(await api('whoami')).is_owner;$('durWrap').hidden=!isOwner}catch(e){}try{const d=await api('list');updatePublishedCount(d.quizzes?.length||0)}catch(e){}}finishSplash();
 const resultId=new URLSearchParams(location.search).get('result'); // "Review in Mini App" button of the bot
 if(resultId&&initData){try{cur={};renderResult(await api('result',{attempt_id:resultId}));return}catch(e){notify(e.message)}}
-if(deep){quizMap[deep.id]=deep;showIntro(deep)}}
+if(deep){quizMap[deep.id]=deep;showIntro(deep)}
+else{const goTab=new URLSearchParams(location.search).get('tab');if(['quizzes','mine','create'].includes(goTab))tab(goTab)} // bot buttons like /create open a tab directly
+}
