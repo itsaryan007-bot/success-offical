@@ -179,7 +179,7 @@ async function decorate(c: Ctx, quizzes: any[], withSettings = false) {
     return {
       id: z.id, title: z.title, code: z.quiz_code, duration_seconds: z.duration_seconds, question_count: counts[i],
       marks_per_question: z.marks_per_question, negative_marks: z.negative_marks, show_results: z.show_results,
-      category: z.category || null, folder: z.folder || null, shuffle_questions: !!z.shuffle_questions, shuffle_options: !!z.shuffle_options, time_per_question: tpq[i] ?? null,
+      category: z.category || null, folder: z.folder || null, kind: z.kind || "quiz", shuffle_questions: !!z.shuffle_questions, shuffle_options: !!z.shuffle_options, time_per_question: tpq[i] ?? null,
       is_published: !!z.is_published, is_closed: !!z.is_closed, is_owner: c.isOwner,
       in_progress: op ? { paused: !!op.paused_at, attempt_id: op.id, answered: answeredCounts.get(String(op.id)) || 0,
         remaining_seconds: deadline(op, z) === null ? null : Math.max(0, Math.round(((deadline(op, z) as number) - Date.now()) / 1000)) } : null, can_manage: canManage(c, z), attempts: my.length,
@@ -187,7 +187,7 @@ async function decorate(c: Ctx, quizzes: any[], withSettings = false) {
     };
   });
 }
-const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,category,folder,shuffle_questions,shuffle_options,created_at";
+const quizCols = "id,title,quiz_code,duration_seconds,marks_per_question,negative_marks,show_results,creator_telegram_id,is_published,is_closed,category,folder,kind,shuffle_questions,shuffle_options,created_at";
 
 async function listQuizzes(c: Ctx, body: any) {
   let q = c.db.from("quiz_quizzes").select(quizCols);
@@ -214,7 +214,7 @@ async function publishQuiz(c: Ctx, body: any) {
   if (body.publish) {
     if (!["english", "ga"].includes(String(body.category))) throw new HttpError("Choose a section: English or General Awareness");
     upd.category = String(body.category);
-    upd.folder = String(body.folder ?? "").trim().slice(0, 40) || null; // new folder name, or an existing one
+    upd.folder = String(body.folder ?? "").split("/").map((x) => x.replace(/›/g, " ").replace(/\s+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 6).join("/").slice(0, 160) || null; // "Vocabulary/Idioms/Set 1": up to 6 levels
   }
   const { error } = await c.db.from("quiz_quizzes").update(upd).eq("id", z.id);
   if (error) throw error;
@@ -533,6 +533,46 @@ async function sendTemplate(c: Ctx, body: any) {
   return json({ ok: true });
 }
 
+// ---------- mocks: one question bank -> many mocks (owner only). Marking is fixed (+2 / -0.5), one total timer, Mini App only ----------
+const cleanFolder = (f: unknown) => String(f ?? "").split("/").map((x) => x.replace(/›/g, " ").replace(/\s+/g, " ").trim().slice(0, 40)).filter(Boolean).slice(0, 6).join("/").slice(0, 160);
+async function createMocks(c: Ctx, body: any) {
+  if (!c.isOwner) throw new HttpError("Only the owner can create mocks", 403);
+  const mocks = body.mocks;
+  if (!Array.isArray(mocks) || mocks.length < 1 || mocks.length > 30) throw new HttpError("Send 1 to 30 mocks per request");
+  const created: any[] = [], counters = new Map<string, number>();
+  for (const m of mocks) {
+    const qs = m.questions;
+    if (!Array.isArray(qs) || qs.length < 1 || qs.length > 300) throw new HttpError("Each mock needs 1 to 300 questions");
+    for (const q of qs) if (!q.question_en || !q.option_a || !q.option_b || !q.option_c || !q.option_d || !KEYS.includes(q.correct_answer)) throw new HttpError("A question is missing its text, its four options or a correct answer A/B/C/D");
+    const base = String(m.title || "Mock {n}").slice(0, 150), prefix = base.split("{n}")[0];
+    if (!counters.has(base)) { // the number goes on from the mocks that already exist with this name
+      const { count } = await c.db.from("quiz_quizzes").select("id", { count: "exact", head: true }).eq("kind", "mock").ilike("title", prefix + "%");
+      counters.set(base, count || 0);
+    }
+    const n = (counters.get(base) || 0) + 1; counters.set(base, n);
+    const title = base.replace("{n}", String(n).padStart(2, "0")), folder = cleanFolder(m.folder) || null;
+    const code = crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
+    const { data: quiz, error } = await c.db.from("quiz_quizzes").insert({
+      title, creator_telegram_id: c.tid, quiz_code: code, duration_seconds: Math.min(21600, Math.max(60, Math.round(num(m.minutes, qs.length * 0.6) * 60))),
+      marks_per_question: 2, negative_marks: 0.5, shuffle_questions: false, shuffle_options: false, show_results: true, status: "draft",
+      is_published: true, category: "mock", folder, kind: "mock",
+    }).select("id,title,quiz_code").single();
+    if (error) throw error;
+    const rows = qs.map((q: any, i: number) => ({
+      quiz_id: quiz.id, question_number: i + 1, question_en: String(q.question_en).slice(0, 5000), question_hi: q.question_hi || null,
+      option_a: q.option_a, option_b: q.option_b, option_c: q.option_c, option_d: q.option_d, correct_answer: q.correct_answer,
+      explanation_en: q.explanation_en || null, explanation_hi: q.explanation_hi || null, question_image_url: q.question_image_url || null,
+      option_a_image_url: q.option_a_image_url || null, option_b_image_url: q.option_b_image_url || null, option_c_image_url: q.option_c_image_url || null,
+      option_d_image_url: q.option_d_image_url || null, subject: q.subject || null, chapter: q.chapter || null, difficulty: q.difficulty || null,
+      marks: 2, negative_marks: 0.5, time_limit_seconds: null,
+    }));
+    const { error: qe } = await c.db.from("quiz_questions").insert(rows);
+    if (qe) { await c.db.from("quiz_quizzes").delete().eq("id", quiz.id); throw qe; }
+    created.push({ id: quiz.id, title: quiz.title, code: quiz.quiz_code, count: rows.length, folder, minutes: Math.round(Number(m.minutes) || rows.length * 0.6) });
+  }
+  return json({ ok: true, created });
+}
+
 // ---------- entry ----------
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -557,6 +597,7 @@ Deno.serve(async (req) => {
       case "mine": return await myQuizzes(c);
       case "publish": return await publishQuiz(c, body);
       case "edit_quiz": return await editQuiz(c, body);
+      case "create_mocks": return await createMocks(c, body);
       case "pause": return await pauseAttempt(c, body);
       case "close": return await closeQuiz(c, body);
       case "whoami": return json({ ok: true, is_owner: c.isOwner });

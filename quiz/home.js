@@ -26,11 +26,12 @@ function glbMeHTML(d){
   return d.my?`Your rank <b>#${d.my.rank}</b> of ${d.participants} · ${fmtNum(d.my.score)} marks · ${d.my.quizzes} ${plural(d.my.quizzes,'quiz','quizzes')}`
     :'You have no score in this period yet. Attempt a quiz to get ranked.';
 }
+/* Home shows only the top 3 plus your rank; the full top 20 opens behind View all */
 async function loadGlb(target){
   const list=$(target==='home'?'homeLb':'glbList'),me=$(target==='home'?'homeLbMe':'glbMe');
   if(!initData){list.innerHTML=emptyMsg('Open this page inside Telegram to see the leaderboard.');me.innerHTML='';return}
   list.innerHTML=emptyMsg('Loading…');me.innerHTML='';
-  try{const d=await api('global_leaderboard',{period:glbPeriod[target]});list.innerHTML=glbRowsHTML(d,target==='home');me.innerHTML=glbMeHTML(d)}
+  try{const d=await api('global_leaderboard',{period:glbPeriod[target]});list.innerHTML=glbRowsHTML(target==='home'?{...d,top:d.top.slice(0,3)}:d,target==='home');me.innerHTML=glbMeHTML(d)}
   catch(e){list.innerHTML=emptyMsg(e.message)}
 }
 async function loadResume(){

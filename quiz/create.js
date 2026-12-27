@@ -1,7 +1,7 @@
 /* create.js - CREATE button: quiz details, Excel import, create + publish */
 /* ---------- create quiz (Excel import) ---------- */
 let questions=[],lastCreated=null;
-const aliases={"question (english)":"question_en","question":"question_en","question (hindi)":"question_hi","option a":"option_a","option b":"option_b","option c":"option_c","option d":"option_d","correct answer":"correct_answer","explanation (english)":"explanation_en","explanation english":"explanation_en","explanation (hindi)":"explanation_hi","explanation hindi":"explanation_hi","question image url":"question_image_url","option a image url":"option_a_image_url","option b image url":"option_b_image_url","option c image url":"option_c_image_url","option d image url":"option_d_image_url","subject":"subject","chapter":"chapter","difficulty":"difficulty","marks":"marks","negative marks":"negative_marks","time limit (seconds)":"time_limit_seconds"};
+const aliases={"question (english)":"question_en","question":"question_en","question (hindi)":"question_hi","option a":"option_a","option b":"option_b","option c":"option_c","option d":"option_d","correct answer":"correct_answer","explanation (english)":"explanation_en","explanation english":"explanation_en","explanation (hindi)":"explanation_hi","explanation hindi":"explanation_hi","question image url":"question_image_url","option a image url":"option_a_image_url","option b image url":"option_b_image_url","option c image url":"option_c_image_url","option d image url":"option_d_image_url","subject":"subject","chapter":"chapter","type":"type","exam type":"type","paper":"type","difficulty":"difficulty","marks":"marks","negative marks":"negative_marks","time limit (seconds)":"time_limit_seconds"};
 const hasVal=v=>v!==undefined&&v!==null&&String(v).trim()!=='';
 const numOr=(v,d)=>hasVal(v)&&Number.isFinite(Number(v))?Number(v):d; // keeps an explicit 0
 function normalizeRow(r){
@@ -10,7 +10,7 @@ function normalizeRow(r){
   return{question_en:s('question_en'),question_hi:s('question_hi'),option_a:s('option_a'),option_b:s('option_b'),option_c:s('option_c'),option_d:s('option_d'),
   correct_answer:s('correct_answer').toUpperCase(),explanation_en:s('explanation_en'),explanation_hi:s('explanation_hi'),
   question_image_url:s('question_image_url'),option_a_image_url:s('option_a_image_url'),option_b_image_url:s('option_b_image_url'),option_c_image_url:s('option_c_image_url'),option_d_image_url:s('option_d_image_url'),
-  subject:s('subject'),chapter:s('chapter'),difficulty:s('difficulty'),
+  subject:s('subject'),chapter:s('chapter'),difficulty:s('difficulty'),type:s('type'),
   marks:2,negative_marks:0.5,time_limit_seconds:null}; // marking is fixed (+2 / -0.5); time is set per quiz
 }
 const isBad=q=>!q.option_a||!q.option_b||!q.option_c||!q.option_d||!['A','B','C','D'].includes(q.correct_answer);
@@ -26,7 +26,7 @@ function parseTxt(text){
       if(m=line.match(/^(?:exp|explanation)\s*[:\-]\s*(.*)$/i)){o.exp.push(m[1]);last='exp';continue}
       if(m=line.match(/^(?:ans|answer)\s*[:\-]\s*(.+)$/i)){o.ans=m[1].trim();last='';continue}
       if(m=line.match(/^(?:hindi|hi)\s*[:\-]\s*(.*)$/i)){o.hi.push(m[1]);last='hi';continue}
-      if(m=line.match(/^(subject|chapter|level|difficulty|marks|neg|negative|time|image)\s*[:\-]\s*(.*)$/i)){o.meta[m[1].toLowerCase()]=m[2].trim();last='';continue}
+      if(m=line.match(/^(subject|chapter|type|level|difficulty|marks|neg|negative|time|image)\s*[:\-]\s*(.*)$/i)){o.meta[m[1].toLowerCase()]=m[2].trim();last='';continue}
       if(m=line.match(/^\(?([A-Da-d])[\).:]\s*(.+)$/)){o.opt[m[1].toUpperCase()]=m[2].trim();last='';continue}
       if(last==='exp')o.exp.push(line);else if(last==='expHi')o.expHi.push(line);else if(last==='hi')o.hi.push(line);
       else if(last==='q')o.q.push(line.replace(/^(?:Q\s*\d*\s*[:.)]|\d+\s*[.)])\s*/i,''));
@@ -38,7 +38,7 @@ function parseTxt(text){
     out.push({question_en:o.q.join(' ').trim(),question_hi:o.hi.join(' ').trim(),option_a:o.opt.A||'',option_b:o.opt.B||'',option_c:o.opt.C||'',option_d:o.opt.D||'',
       correct_answer:ans,explanation_en:o.exp.join('\n').trim(),explanation_hi:o.expHi.join('\n').trim(),
       question_image_url:g('image'),option_a_image_url:'',option_b_image_url:'',option_c_image_url:'',option_d_image_url:'',
-      subject:g('subject'),chapter:g('chapter'),difficulty:g('level')||g('difficulty'),
+      subject:g('subject'),chapter:g('chapter'),type:g('type'),difficulty:g('level')||g('difficulty'),
       marks:2,negative_marks:0.5,time_limit_seconds:null});
   }
   return out;
@@ -128,4 +128,53 @@ $('publishNow').onclick=async()=>{
   if(!lastCreated)return;const b=$('publishNow');b.disabled=true;
   try{await api('publish',{quiz_id:lastCreated.id,publish:true});b.textContent='Published ✓'}
   catch(e){notify(e.message);b.disabled=false}
+};
+
+/* ---------- Mock generator (owner): one question bank -> many mocks; subject / chapter / type are assigned automatically ---------- */
+let mockBank=[],mockList=[],mockUnused=0;
+const seg=s=>String(s||'').replace(/[\/›]+/g,' ').replace(/\s+/g,' ').trim().slice(0,40);
+async function readMockFile(f){
+  if(/\.txt$/i.test(f.name))return parseTxt(await f.text()).filter(q=>q.question_en);
+  const wb=XLSX.read(await f.arrayBuffer()),out=[];
+  for(const name of wb.SheetNames)XLSX.utils.sheet_to_json(wb.Sheets[name],{defval:''}).map(normalizeRow).filter(q=>q.question_en).forEach(q=>{if(!q.subject)q.subject=name;out.push(q)}); // no Subject column: the sheet name is the subject
+  return out;
+}
+function buildMocks(bank,o){
+  const ok=bank.filter(q=>!isBad(q)).map(q=>({...q,subject:seg(q.subject)||'General',chapter:seg(q.chapter)||'General',type:seg(q.type)||seg(o.defType)}));
+  const groupBy=(arr,f)=>{const m=new Map();arr.forEach(q=>{const k=f(q);if(!m.has(k))m.set(k,[]);m.get(k).push(q)});return [...m.entries()]};
+  const chunk=(arr,n)=>{const out=[];for(let i=0;i<arr.length;i+=n)out.push(arr.slice(i,i+n));if(out.length>1&&out.at(-1).length<n*0.4){const last=out.pop();out[out.length-1]=out.at(-1).concat(last)}return out};
+  const ser=seg(o.series),pre=ser?ser+' ':'',mocks=[];let unused=0;
+  const add=(title,parts,qs)=>mocks.push({title,folder:[ser,...parts].filter(Boolean).join('/'),questions:qs,minutes:Math.max(1,Math.round(qs.length*o.minPerQ))});
+  if(o.mode==='chapter')groupBy(ok,q=>[q.type,q.subject,q.chapter].join('\u0001')).forEach(([k,qs])=>{const[t,s,c]=k.split('\u0001');chunk(qs,o.size).forEach(ch=>add(`${pre}${s} - ${c} Mock {n}`,[t,s,c],ch))});
+  else if(o.mode==='subject')groupBy(ok,q=>[q.type,q.subject].join('\u0001')).forEach(([k,qs])=>{const[t,s]=k.split('\u0001');chunk(qs,o.size).forEach(ch=>add(`${pre}${s} Mock {n}`,[t,s],ch))});
+  else groupBy(ok,q=>q.type).forEach(([t,qs])=>{ // full length: every mock takes an equal share from every subject
+    const subs=groupBy(qs,q=>q.subject).map(([,a])=>a.slice()),base=Math.floor(o.size/subs.length),extra=o.size%subs.length;
+    for(;;){const take=[];subs.forEach((a,i)=>take.push(...a.splice(0,base+(i<extra?1:0))));if(take.length<o.size*0.6){unused+=take.length;break}add(`${pre}Full Mock {n}`,[t,'Full Length Mocks'],take)}
+    unused+=subs.reduce((n,a)=>n+a.length,0);
+  });
+  return{mocks,unused,skipped:bank.length-ok.length};
+}
+function mockOpts(){return{mode:$('mgMode').value,size:Math.min(300,Math.max(5,Number($('mgSize').value)||25)),minPerQ:Math.max(0.2,Number($('mgMin').value)||0.6),series:$('mgSeries').value,defType:$('mgType').value}}
+function refreshMocks(){
+  if(!mockBank.length){$('mgPreview').textContent='';$('mgCreate').disabled=true;return}
+  const r=buildMocks(mockBank,mockOpts());mockList=r.mocks;mockUnused=r.unused;
+  const total=mockList.reduce((n,m)=>n+m.questions.length,0);
+  $('mgPreview').textContent=mockList.length?`Will create ${mockList.length} mock(s) with ${total} questions:\n`+mockList.slice(0,10).map(m=>`• ${m.title.replace('{n}','##')} · ${m.questions.length} Qs · ${m.minutes} min\n   📁 ${m.folder||'(top level)'}`).join('\n')+(mockList.length>10?`\n…and ${mockList.length-10} more`:'')+(r.skipped?`\n⚠️ ${r.skipped} row(s) skipped (missing options or answer)`:'')+(mockUnused?`\n⚠️ ${mockUnused} question(s) left over (not enough for a full mock)`:''):'No mock can be built from this file with these settings.';
+  $('mgCreate').disabled=!mockList.length;
+}
+$('mgFile').addEventListener('change',async e=>{
+  const f=e.target.files[0];if(!f)return;
+  try{mockBank=await readMockFile(f);$('mgStatus').textContent=`Read ${mockBank.length} question(s).`;refreshMocks()}catch(err){mockBank=[];$('mgStatus').textContent='Could not read the file: '+err.message}
+});
+$('mgMode').addEventListener('change',()=>{$('mgSize').value={chapter:25,subject:50,full:100}[$('mgMode').value];refreshMocks()});
+['mgSize','mgMin','mgSeries','mgType'].forEach(id=>$(id).addEventListener('input',refreshMocks));
+$('mgCreate').onclick=async()=>{
+  const btn=$('mgCreate'),st=$('mgStatus');btn.disabled=true;let made=0;
+  try{
+    for(let i=0;i<mockList.length;i+=6){
+      st.textContent=`Creating mocks… ${made}/${mockList.length}`;
+      const r=await api('create_mocks',{mocks:mockList.slice(i,i+6)});made+=r.created.length;
+    }
+    st.textContent=`✅ ${made} mock(s) created and published. Open QUIZES › Mocks to see them.`;mockBank=[];mockList=[];$('mgPreview').textContent='';
+  }catch(e){st.textContent=`⚠️ ${e.message}\n${made} mock(s) were created before the error.`;btn.disabled=false}
 };

@@ -7,19 +7,23 @@ async function loadQuizzes(){ // QUIZES tab: two sections, English and General A
   try{const d=await api('list');lastQuizzes=d.quizzes;updatePublishedCount(d.quizzes.length);renderQuizzes()}
   catch(e){box.innerHTML=`<div class="card">Could not load quizzes: ${esc(e.message)}</div>`}finally{finishSplash()}
 }
-let openFold={};
-function renderQuizzes(){ // sections -> folders (tap to open) -> quizzes
-  const inCat=c=>lastQuizzes.filter(x=>(x.category||'english')===c),items=inCat(quizCat);
-  const folders={};items.filter(x=>x.folder).forEach(x=>(folders[x.folder]??=[]).push(x));
-  const names=Object.keys(folders).sort((a,b)=>a.localeCompare(b)),loose=items.filter(x=>!x.folder);
+let quizPath=''; // folder we are inside, e.g. "Vocabulary/Idioms" (folders can hold folders)
+const segs=f=>f?String(f).split('/').filter(Boolean):[];
+function renderQuizzes(){ // section -> folder -> folder -> quizzes, like a file manager
+  const inCat=c=>lastQuizzes.filter(x=>(x.category||'english')===c),items=inCat(quizCat),here=segs(quizPath);
+  const under=items.filter(x=>{const s=segs(x.folder);return here.every((p,i)=>s[i]===p)});
+  const direct=under.filter(x=>segs(x.folder).length===here.length),kids={};
+  under.forEach(x=>{const s=segs(x.folder);if(s.length>here.length){const n=s[here.length];kids[n]=(kids[n]||0)+1}});
+  const names=Object.keys(kids).sort((a,b)=>a.localeCompare(b));
   let html=`<div class="lb-tabs">${Object.keys(CATS).map(c=>`<button class="${c===quizCat?'on':''}" data-act="qcat" data-c="${c}">${CATS[c]} (${inCat(c).length})</button>`).join('')}</div>`;
-  if(!items.length)html+=`<div class="card muted">No ${CATS[quizCat]} quizzes yet.</div>`;
-  else html+=names.map(n=>{const key=quizCat+'|'+n,open=!!openFold[key];
-    return `<div class="folder"><button class="folder-head" data-act="fold" data-k="${esc(key)}"><span>📁 ${esc(n)}</span><i>${folders[n].length} ${open?'▾':'▸'}</i></button>${open?folders[n].map(x=>card(x,false)).join(''):''}</div>`}).join('')+loose.map(x=>card(x,false)).join('');
+  if(here.length)html+=`<div class="crumbs"><button class="crumb" data-act="fpath" data-p="">${CATS[quizCat]}</button>${here.map((n,i)=>`<i>›</i><button class="crumb" data-act="fpath" data-p="${esc(here.slice(0,i+1).join('/'))}">${esc(n)}</button>`).join('')}</div>`;
+  html+=names.map(n=>`<button class="folder-head" data-act="fpath" data-p="${esc([...here,n].join('/'))}"><span>📁 ${esc(n)}</span><i>${kids[n]} ›</i></button>`).join('');
+  html+=direct.map(x=>card(x,false)).join('');
+  if(!names.length&&!direct.length)html+=`<div class="card muted">No quizzes ${here.length?'in this folder':'in '+CATS[quizCat]} yet.</div>`;
   $('t-quizzes').innerHTML=html;
 }
-actions.fold=d=>{openFold[d.k]=!openFold[d.k];renderQuizzes()};
-actions.qcat=d=>{quizCat=d.c;renderQuizzes()};
+actions.fpath=d=>{quizPath=d.p;renderQuizzes()};
+actions.qcat=d=>{quizCat=d.c;quizPath='';renderQuizzes()};
 
 async function loadList(el,action){
   const box=$('t-'+el);
@@ -35,7 +39,7 @@ function card(q,mine){
   quizMap[q.id]=q;
   const dur=q.duration_seconds>0?Math.round(q.duration_seconds/60)+' min':'No overall timer';
   const id=esc(q.id);
-  return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${q.is_closed?'<span class="pill wrong">🔒 Closed</span>':mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':(q.is_owner?'Draft':'Private')}</span>`:''}</div>
+  return `<div class="card"><div class="qhead"><b>${esc(q.title)}</b>${q.kind==='mock'&&!mine?'<span class="pill ok">🧪 Mock</span>':q.is_closed?'<span class="pill wrong">🔒 Closed</span>':mine?`<span class="pill ${q.is_published?'ok':''}">${q.is_published?'Published':(q.is_owner?'Draft':'Private')}</span>`:''}</div>
   <p class="muted">${q.question_count} questions · ${dur}${q.best_score!=null?` · Best score ${fmtNum(q.best_score)}`:''}</p>
   ${q.in_progress?`<button class="btn sm" data-act="resume" data-id="${id}" data-code="${esc(q.code)}" data-title="${esc(q.title)}">${q.in_progress.paused?'⏸ Paused · Resume':'▶️ Resume'} · ${q.in_progress.answered}/${q.question_count}${q.in_progress.remaining_seconds!=null?' · '+fmtTime(q.in_progress.remaining_seconds)+' left':''}</button>`:`<button class="btn sm" data-act="intro" data-id="${id}" ${q.is_closed&&!q.can_manage?'disabled':''}>${q.attempts?'Retake':'Start'}</button>`}
   ${q.last_attempt_id?`<button class="btn sm secondary" data-act="last" data-att="${esc(q.last_attempt_id)}">Last result</button>`:''}
