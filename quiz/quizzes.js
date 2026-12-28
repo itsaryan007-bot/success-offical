@@ -10,7 +10,7 @@ async function loadQuizzes(){ // QUIZES tab: two sections, English and General A
 let quizPath=''; // folder we are inside, e.g. "Vocabulary/Idioms" (folders can hold folders)
 const segs=f=>f?String(f).split('/').filter(Boolean):[];
 function renderQuizzes(){ // section -> folder -> folder -> quizzes, like a file manager
-  const inCat=c=>lastQuizzes.filter(x=>(x.category||'english')===c),items=inCat(quizCat),here=segs(quizPath);
+  const catOf=x=>CATS[x.category]?x.category:'english',inCat=c=>lastQuizzes.filter(x=>catOf(x)===c),items=inCat(quizCat),here=segs(quizPath);
   const under=items.filter(x=>{const s=segs(x.folder);return here.every((p,i)=>s[i]===p)});
   const direct=under.filter(x=>segs(x.folder).length===here.length),kids={};
   under.forEach(x=>{const s=segs(x.folder);if(s.length>here.length){const n=s[here.length];kids[n]=(kids[n]||0)+1}});

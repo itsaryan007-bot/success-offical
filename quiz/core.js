@@ -6,7 +6,7 @@ const initData=tg?.initData||'';
 const user=tg?.initDataUnsafe?.user;
 const startParam=(tg?.initDataUnsafe?.start_param||new URLSearchParams(location.search).get('code')||'').replace(/^quiz_/i,'');
 const BOT='EdgeQuiz_bot';
-const CATS={english:'English',ga:'General Awareness',mock:'Mocks'}; // sections of the QUIZES tab
+const CATS={english:'English',ga:'General Awareness'}; // sections of the QUIZES tab
 const sheetHTML=(title,body)=>`<div><div class="sheet-head"><h2>${title}</h2><button class="x-btn" data-act="closepal" aria-label="Close">✕</button></div><div class="sheet-body">${body}</div></div>`;
 let isOwner=false; // set from the server (whoami); only the owner gets the total-time option
 const linkBot=c=>`https://t.me/${BOT}?start=${c}`, linkGroup=c=>`https://t.me/${BOT}?startgroup=${c}`;

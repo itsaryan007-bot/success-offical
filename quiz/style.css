@@ -160,3 +160,8 @@ body.light{background:var(--bg)}.light .app-header,.light .bottom-nav{background
 /* ---- folders in the QUIZES tab ---- */
 .folder-head{display:flex;justify-content:space-between;align-items:center;width:100%;background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px 16px;color:var(--text);font:inherit;font-weight:700;margin-bottom:10px;cursor:pointer}
 .folder-head i{font-style:normal;color:var(--muted);font-weight:700;font-size:13px}
+
+/* ---- folder navigation ---- */
+.crumbs{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:0 0 12px}
+.crumb{background:transparent;border:0;color:var(--blue);font:inherit;font-weight:700;font-size:14px;padding:6px 4px;cursor:pointer}
+.crumbs i{color:var(--muted);font-style:normal}

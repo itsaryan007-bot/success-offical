@@ -5,7 +5,7 @@
 <title>EDGE QUIZES</title>
 <script src="https://telegram.org/js/telegram-web-app.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
-<link rel="stylesheet" href="style.css?v=11">
+<link rel="stylesheet" href="style.css?v=12">
 </head>
 <body>
 <div id="splash" class="splash"><img src="splash.png" alt="EDGE QUIZES logo"><h1>EDGE QUIZES</h1><p>THINK <i>✦</i> SOLVE <i>✦</i> GROW</p><div class="loading-track"><span id="loadProgress" style="width:8%"></span></div><small id="loadLabel">Loading your learning space…</small></div>
@@ -79,13 +79,15 @@
     </section>
     <section class="card" id="mockGen" hidden>
       <h2>🧪 Mock generator (owner)</h2>
-      <p class="muted">Import one question bank. Subject, chapter and type are read from the columns <b>Subject</b>, <b>Chapter</b>, <b>Type</b> (or the sheet name, or the TXT lines <b>Subject:</b> <b>Chapter:</b> <b>Type:</b>). Mocks are created and published automatically in QUIZES › Mocks. They run only in the Mini App with one total timer. Marking is +2 / −0.5.</p>
+      <p class="muted">Import one question bank. Subject, chapter and type are read from the columns <b>Subject</b>, <b>Chapter</b>, <b>Type</b> (or the sheet name, or the TXT lines <b>Subject:</b> <b>Chapter:</b> <b>Type:</b>). The mocks run only in the Mini App with one total timer. Marking is +2 / −0.5. They are saved in your Library, or you can publish them straight into a section and folder below.</p>
       <div class="row">
         <div><label>Series name (optional)</label><input id="mgSeries" placeholder="e.g. SSC CGL 2026"></div>
         <div><label>Default type (if the file has none)</label><input id="mgType" placeholder="e.g. Practice or PYQ"></div>
         <div><label>Group by</label><select id="mgMode"><option value="chapter">Chapter-wise</option><option value="subject">Subject-wise</option><option value="full">Full-length (mixed subjects)</option></select></div>
         <div><label>Questions per mock</label><input id="mgSize" type="number" min="5" max="300" value="25"></div>
         <div><label>Minutes per question</label><input id="mgMin" type="number" min="0.2" max="3" step="0.1" value="0.6"></div>
+        <div><label>Publish into</label><select id="mgSection"><option value="">Keep in my Library only</option><option value="english">English</option><option value="ga">General Awareness</option></select></div>
+        <div><label>Folder (optional)</label><input id="mgFolder" placeholder="e.g. SSC CGL / Mocks"></div>
       </div>
       <input id="mgFile" type="file" accept=".xlsx,.xls,.csv,.txt" style="margin-top:10px">
       <div id="mgPreview" class="muted" style="margin-top:10px;white-space:pre-wrap"></div>
@@ -134,11 +136,11 @@
 <button data-tab="create"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="M12 7v10M7 12h10"/></svg>CREATE</button>
 <button id="moreBtn"><svg class="nav-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>MORE</button></nav>
 
-<script src="core.js?v=11"></script>
-<script src="home.js?v=11"></script>
-<script src="quizzes.js?v=11"></script>
-<script src="library.js?v=11"></script>
-<script src="create.js?v=11"></script>
-<script src="more.js?v=11"></script>
+<script src="core.js?v=12"></script>
+<script src="home.js?v=12"></script>
+<script src="quizzes.js?v=12"></script>
+<script src="library.js?v=12"></script>
+<script src="create.js?v=12"></script>
+<script src="more.js?v=12"></script>
 <script>boot();</script>
 </body></html>

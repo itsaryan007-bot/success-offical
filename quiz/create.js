@@ -144,7 +144,7 @@ function buildMocks(bank,o){
   const groupBy=(arr,f)=>{const m=new Map();arr.forEach(q=>{const k=f(q);if(!m.has(k))m.set(k,[]);m.get(k).push(q)});return [...m.entries()]};
   const chunk=(arr,n)=>{const out=[];for(let i=0;i<arr.length;i+=n)out.push(arr.slice(i,i+n));if(out.length>1&&out.at(-1).length<n*0.4){const last=out.pop();out[out.length-1]=out.at(-1).concat(last)}return out};
   const ser=seg(o.series),pre=ser?ser+' ':'',mocks=[];let unused=0;
-  const add=(title,parts,qs)=>mocks.push({title,folder:[ser,...parts].filter(Boolean).join('/'),questions:qs,minutes:Math.max(1,Math.round(qs.length*o.minPerQ))});
+  const add=(title,parts,qs)=>mocks.push({title,questions:qs,minutes:Math.max(1,Math.round(qs.length*o.minPerQ))});
   if(o.mode==='chapter')groupBy(ok,q=>[q.type,q.subject,q.chapter].join('\u0001')).forEach(([k,qs])=>{const[t,s,c]=k.split('\u0001');chunk(qs,o.size).forEach(ch=>add(`${pre}${s} - ${c} Mock {n}`,[t,s,c],ch))});
   else if(o.mode==='subject')groupBy(ok,q=>[q.type,q.subject].join('\u0001')).forEach(([k,qs])=>{const[t,s]=k.split('\u0001');chunk(qs,o.size).forEach(ch=>add(`${pre}${s} Mock {n}`,[t,s],ch))});
   else groupBy(ok,q=>q.type).forEach(([t,qs])=>{ // full length: every mock takes an equal share from every subject
@@ -159,7 +159,7 @@ function refreshMocks(){
   if(!mockBank.length){$('mgPreview').textContent='';$('mgCreate').disabled=true;return}
   const r=buildMocks(mockBank,mockOpts());mockList=r.mocks;mockUnused=r.unused;
   const total=mockList.reduce((n,m)=>n+m.questions.length,0);
-  $('mgPreview').textContent=mockList.length?`Will create ${mockList.length} mock(s) with ${total} questions:\n`+mockList.slice(0,10).map(m=>`• ${m.title.replace('{n}','##')} · ${m.questions.length} Qs · ${m.minutes} min\n   📁 ${m.folder||'(top level)'}`).join('\n')+(mockList.length>10?`\n…and ${mockList.length-10} more`:'')+(r.skipped?`\n⚠️ ${r.skipped} row(s) skipped (missing options or answer)`:'')+(mockUnused?`\n⚠️ ${mockUnused} question(s) left over (not enough for a full mock)`:''):'No mock can be built from this file with these settings.';
+  $('mgPreview').textContent=mockList.length?`Will create ${mockList.length} mock(s) with ${total} questions:\n`+mockList.slice(0,10).map(m=>`• ${m.title.replace('{n}','##')} · ${m.questions.length} Qs · ${m.minutes} min`).join('\n')+(mockList.length>10?`\n…and ${mockList.length-10} more`:'')+(r.skipped?`\n⚠️ ${r.skipped} row(s) skipped (missing options or answer)`:'')+(mockUnused?`\n⚠️ ${mockUnused} question(s) left over (not enough for a full mock)`:''):'No mock can be built from this file with these settings.';
   $('mgCreate').disabled=!mockList.length;
 }
 $('mgFile').addEventListener('change',async e=>{
@@ -173,8 +173,8 @@ $('mgCreate').onclick=async()=>{
   try{
     for(let i=0;i<mockList.length;i+=6){
       st.textContent=`Creating mocks… ${made}/${mockList.length}`;
-      const r=await api('create_mocks',{mocks:mockList.slice(i,i+6)});made+=r.created.length;
+      const r=await api('create_mocks',{mocks:mockList.slice(i,i+6),category:$('mgSection').value,folder:$('mgFolder').value});made+=r.created.length;
     }
-    st.textContent=`✅ ${made} mock(s) created and published. Open QUIZES › Mocks to see them.`;mockBank=[];mockList=[];$('mgPreview').textContent='';
+    st.textContent=$('mgSection').value?`✅ ${made} mock(s) created and published in ${CATS[$('mgSection').value]}${$('mgFolder').value.trim()?' › '+$('mgFolder').value.trim():''}.`:`✅ ${made} mock(s) created. They are in your Library: tap Publish there to choose the section and folder.`;mockBank=[];mockList=[];$('mgPreview').textContent='';
   }catch(e){st.textContent=`⚠️ ${e.message}\n${made} mock(s) were created before the error.`;btn.disabled=false}
 };

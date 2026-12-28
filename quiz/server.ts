@@ -540,6 +540,8 @@ async function createMocks(c: Ctx, body: any) {
   const mocks = body.mocks;
   if (!Array.isArray(mocks) || mocks.length < 1 || mocks.length > 30) throw new HttpError("Send 1 to 30 mocks per request");
   const created: any[] = [], counters = new Map<string, number>();
+  const cat = ["english", "ga"].includes(String(body.category)) ? String(body.category) : null; // no section = stays in the owner's Library
+  const where = cat ? cleanFolder(body.folder) || null : null;
   for (const m of mocks) {
     const qs = m.questions;
     if (!Array.isArray(qs) || qs.length < 1 || qs.length > 300) throw new HttpError("Each mock needs 1 to 300 questions");
@@ -550,12 +552,12 @@ async function createMocks(c: Ctx, body: any) {
       counters.set(base, count || 0);
     }
     const n = (counters.get(base) || 0) + 1; counters.set(base, n);
-    const title = base.replace("{n}", String(n).padStart(2, "0")), folder = cleanFolder(m.folder) || null;
+    const title = base.replace("{n}", String(n).padStart(2, "0"));
     const code = crypto.randomUUID().replaceAll("-", "").slice(0, 10).toUpperCase();
     const { data: quiz, error } = await c.db.from("quiz_quizzes").insert({
       title, creator_telegram_id: c.tid, quiz_code: code, duration_seconds: Math.min(21600, Math.max(60, Math.round(num(m.minutes, qs.length * 0.6) * 60))),
       marks_per_question: 2, negative_marks: 0.5, shuffle_questions: false, shuffle_options: false, show_results: true, status: "draft",
-      is_published: true, category: "mock", folder, kind: "mock",
+      is_published: !!cat, category: cat, folder: where, kind: "mock",
     }).select("id,title,quiz_code").single();
     if (error) throw error;
     const rows = qs.map((q: any, i: number) => ({
@@ -568,7 +570,7 @@ async function createMocks(c: Ctx, body: any) {
     }));
     const { error: qe } = await c.db.from("quiz_questions").insert(rows);
     if (qe) { await c.db.from("quiz_quizzes").delete().eq("id", quiz.id); throw qe; }
-    created.push({ id: quiz.id, title: quiz.title, code: quiz.quiz_code, count: rows.length, folder, minutes: Math.round(Number(m.minutes) || rows.length * 0.6) });
+    created.push({ id: quiz.id, title: quiz.title, code: quiz.quiz_code, count: rows.length, folder: where, minutes: Math.round(Number(m.minutes) || rows.length * 0.6) });
   }
   return json({ ok: true, created });
 }
