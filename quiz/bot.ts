@@ -3,7 +3,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const TOKEN = (Deno.env.get("QUIZ_BOT_TOKEN") ?? "").trim();
-const VERSION = "v19";
+const VERSION = "v20";
 const recent: string[] = []; // last few incoming updates, shown by ?check=1 (best effort, per server instance)
 const SECRET = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode("edgequiz:" + TOKEN))))
   .map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 48); // derived from the token, no separate secret to mismatch
@@ -398,7 +398,7 @@ async function onMessage(msg: any) {
   }
   const [rawCmd, ...rest] = text.split(/\s+/);
   const body = text.slice(rawCmd.length).trim();
-  const ownerOnly = async () => { if (uid === OWNER) return true; await say(chat.id, "🔒 This command is for the bot owner."); return false; };
+  const ownerOnly = async () => { if (uid === OWNER) { await getAuto(); return true; } await say(chat.id, "🔒 This command is for the bot owner."); return false; };
   const cmd = rawCmd.split("@")[0].toLowerCase();
   const arg = rest.join(" ").replace(/^quiz_/i, "");
   switch (cmd) {
@@ -736,7 +736,13 @@ async function fetchAll(make: () => any) { // the database returns at most 1000 
   }
   return rows;
 }
-async function getAuto() { return (await db.from("auto_settings").select("*").eq("id", 1).maybeSingle()).data; }
+async function getAuto() {
+  const { data } = await db.from("auto_settings").select("*").eq("id", 1).maybeSingle();
+  if (data) return data;
+  await db.from("auto_settings").upsert({ id: 1 }, { onConflict: "id", ignoreDuplicates: true }); // the row was missing: create it
+  return (await db.from("auto_settings").select("*").eq("id", 1).maybeSingle()).data;
+}
+const cronLog: { at: string; result: string }[] = []; // the last calls the cron job made (shown by ?check=1)
 const nextSlot = (intervalMin: number, now = Date.now()) => { // fixed grid from 00:00 IST, so hourly posts land on :00
   const iv = Math.max(1, intervalMin) * 60000, dayStart = Math.floor((now + IST) / 86400000) * 86400000 - IST;
   return dayStart + (Math.floor((now - dayStart) / iv) + 1) * iv;
@@ -883,8 +889,13 @@ async function quizTick(force = false) {
   const s = await getAuto();
   if (!s?.enabled) return { skipped: "auto-post is off" };
   const now = Date.now();
+  if (!s.next_run_at) { // auto-post is ON but no next time was saved: schedule it now
+    const nx = nextSlot(s.interval_minutes || 60, now);
+    await db.from("auto_settings").update({ next_run_at: new Date(nx).toISOString() }).eq("id", 1).eq("enabled", true);
+    return { skipped: "next post time was empty, now set", next: fmtIst(nx) };
+  }
   if (s.next_run_at && Date.parse(s.next_run_at) > now) return { skipped: "not due yet", next: fmtIst(Date.parse(s.next_run_at)) };
-  const { data: claimed } = await db.from("auto_settings").update({ next_run_at: new Date(nextSlot(s.interval_minutes, now)).toISOString(), last_run_at: new Date(now).toISOString() })
+  const { data: claimed } = await db.from("auto_settings").update({ next_run_at: new Date(nextSlot(s.interval_minutes || 60, now)).toISOString(), last_run_at: new Date(now).toISOString() })
     .eq("id", 1).eq("enabled", true).lte("next_run_at", new Date(now).toISOString()).select("id"); // only one run can claim a slot
   if (!claimed?.length) return { skipped: "slot already claimed" };
   return await postRound();
@@ -1076,6 +1087,7 @@ async function wotdTick() { // every minute: post once per day at the time the o
 async function textAutoOn() {
   const s = await getAuto(), iv = s?.interval_minutes ?? 60, next = nextSlot(iv);
   await db.from("auto_settings").update({ enabled: true, next_run_at: new Date(next).toISOString() }).eq("id", 1);
+  if (!(await getAuto())?.enabled) return "⚠️ I could not save the setting. Please run phase8_migration.sql in Supabase and try /autoon again.";
   return `✅ <b>Auto-post is ON</b>\nEvery <b>${iv} min</b> · next post: <b>${fmtIst(next)}</b>\nGroups: ${(await activeTargets()).length}`;
 }
 async function textAutoOff() { await db.from("auto_settings").update({ enabled: false }).eq("id", 1); return "⏸ <b>Auto-post is OFF.</b>"; }
@@ -1135,6 +1147,7 @@ async function onAdmin(cb: any, action: string, arg: string) {
   const chat = cb.message?.chat, from = cb.from;
   const answer = (text?: string) => tg("answerCallbackQuery", { callback_query_id: cb.id, text, show_alert: !!text }).catch(() => {});
   if (String(from.id) !== OWNER) { await answer("🔒 Owner only."); return; }
+  await getAuto();
   await answer();
   const edit = (text: string, kb: any[]) => tg("editMessageText", { chat_id: chat.id, message_id: cb.message.message_id, text: text.slice(0, 4000), parse_mode: "HTML", reply_markup: { inline_keyboard: kb }, link_preview_options: { is_disabled: true } }).catch(() => {});
   const back = [kbBack];
@@ -1178,9 +1191,13 @@ async function onAdmin(cb: any, action: string, arg: string) {
 Deno.serve(async (req) => {
   const u0 = new URL(req.url);
   if (u0.searchParams.get("autopost")) { // called by the cron job every minute
-    if (!AUTOPOST_KEY || u0.searchParams.get("key") !== AUTOPOST_KEY) return new Response("forbidden", { status: 403 });
-    try { return new Response(JSON.stringify(await autopostTick(u0.searchParams.get("force") === "1"), null, 2), { headers: { "Content-Type": "application/json" } }); }
-    catch (e) { console.error(e); return new Response(JSON.stringify({ error: String((e as any)?.message ?? e) }), { status: 500 }); }
+    const log = (result: string) => { cronLog.push({ at: new Date().toISOString(), result: result.slice(0, 80) }); if (cronLog.length > 5) cronLog.shift(); };
+    if (!AUTOPOST_KEY || u0.searchParams.get("key") !== AUTOPOST_KEY) { log(AUTOPOST_KEY ? "403 wrong key" : "403 AUTOPOST_KEY secret is not set"); return new Response("forbidden", { status: 403 }); }
+    const work = autopostTick(u0.searchParams.get("force") === "1").catch((e) => { console.error(e); return { error: String((e as any)?.message ?? e) }; });
+    (globalThis as any).EdgeRuntime?.waitUntil?.(work);
+    const res: any = await Promise.race([work, new Promise((r) => setTimeout(() => r({ status: "posting continues in the background" }), 3000))]);
+    log(JSON.stringify(res));
+    return new Response(JSON.stringify(res, null, 2), { headers: { "Content-Type": "application/json" } });
   }
   if (req.method !== "POST") {
     const q = new URL(req.url).searchParams;
@@ -1207,6 +1224,12 @@ Deno.serve(async (req) => {
       } catch (e) { out.webhook_error = String((e as any)?.message ?? e); }
       try { const { error } = await db.from("quiz_bot_sessions").select("id").limit(1); out.database = error ? "ERROR: " + error.message : "ok"; }
       catch (e) { out.database = "ERROR: " + String((e as any)?.message ?? e); }
+      try {
+        const s = await getAuto();
+        out.autopost = { enabled: !!s?.enabled, every_minutes: s?.interval_minutes, next_post: s?.next_run_at ? fmtIst(Date.parse(s.next_run_at)) : null, time_now: fmtIst(Date.now()),
+          active_groups: (await activeTargets()).length, questions: (await db.from("auto_questions").select("id", { count: "exact", head: true })).count ?? 0, autopost_key_secret_set: !!AUTOPOST_KEY };
+      } catch (e) { out.autopost = "ERROR: " + String((e as any)?.message ?? e); }
+      out.cron_calls_seen = cronLog.length ? cronLog : "none yet - the cron job has not reached this function";
       out.recent_updates = recent;
       return json(out);
     }
